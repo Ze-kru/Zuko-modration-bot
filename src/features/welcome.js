@@ -374,6 +374,46 @@ async function handleWelcomeModalSubmit(interaction) {
   return true;
 }
 
+async function applyJoinRoles(member) {
+  if (!member?.guild) return { assigned: 0 };
+  const cfg = DB.getConfig(member.guild.id);
+  const roleIds = Array.isArray(cfg?.join_role_ids) ? cfg.join_role_ids : [];
+  if (!roleIds.length) return { assigned: 0 };
+
+  if (member.user?.bot && !cfg?.join_roles_include_bots) return { assigned: 0 };
+  if (cfg?.join_roles_wait_screening !== false && member.pending) return { deferred: true, assigned: 0 };
+
+  const me = member.guild.members.me
+    || await member.guild.members.fetchMe().catch(() => null);
+  if (!me?.permissions?.has?.('ManageRoles')) {
+    console.warn(`[JoinRole] Missing ManageRoles permission in ${member.guild.name}`);
+    return { assigned: 0 };
+  }
+
+  const maxPos = me.roles?.highest?.position ?? 0;
+  const toAdd = [];
+  for (const rid of roleIds) {
+    const role = member.guild.roles.cache.get(rid)
+      || await member.guild.roles.fetch(rid).catch(() => null);
+    if (!role || role.id === member.guild.id || role.managed) continue;
+    if (role.position >= maxPos) continue;
+    if (!member.roles?.cache?.has?.(role.id)) toAdd.push(role.id);
+  }
+  if (!toAdd.length) return { assigned: 0 };
+
+  const ok = await member.roles.add(toAdd, 'Zuko auto join role').then(() => true).catch(err => {
+    console.error(`[JoinRole] Failed adding role(s) to ${member.id}:`, err.message);
+    return false;
+  });
+  return { assigned: ok ? toAdd.length : 0 };
+}
+
+function handleJoinRoleMemberUpdate(oldMember, newMember) {
+  if (oldMember?.pending && !newMember?.pending) {
+    applyJoinRoles(newMember).catch(err => console.error('[JoinRole] Post-screening error:', err.message));
+  }
+}
+
 module.exports = {
   buildWelcomePayload,
   getMissingWelcomeAttachments,
@@ -383,4 +423,6 @@ module.exports = {
   handleWelcomeQuickPingButton,
   showWelcomeJsonModal,
   handleWelcomeModalSubmit,
+  applyJoinRoles,
+  handleJoinRoleMemberUpdate,
 };

@@ -8,6 +8,7 @@ const { applyBotPresence } = require('./src/utils');
 const { reconcileAllModTimers, enforceActiveMuteOnJoin, startModSweeper } = require('./src/features/moderation');
 const {
   handleGuildMemberAdd, handleGuildMemberUpdate, handleGuildMemberRemove,
+  applyJoinRoles, handleJoinRoleMemberUpdate,
 } = require('./src/features/welcome');
 const { recordLiveUserMessage } = require('./src/features/messages');
 const {
@@ -70,11 +71,13 @@ client.once('ready', async () => {
 
 client.on('guildMemberAdd', (member) => {
   enforceActiveMuteOnJoin(member).catch(err => console.error('[Mod] Mute rejoin error:', err.message));
+  applyJoinRoles(member).catch(err => console.error('[JoinRole] Join error:', err.message));
   handleGuildMemberAdd(member);
   logMemberJoin(member).catch(() => {});
 });
 
 client.on('guildMemberUpdate', (oldMember, newMember) => {
+  handleJoinRoleMemberUpdate(oldMember, newMember);
   handleGuildMemberUpdate(oldMember, newMember);
   logMemberRoleUpdate(oldMember, newMember).catch(() => {});
 });

@@ -118,13 +118,18 @@ function buildConfigSectionBody(guildId, tab, cfg) {
   const welcomePing = cfg.welcome_ping_role_id ? `<@&${cfg.welcome_ping_role_id}>` : '*none*';
   const welcomeOnb = cfg.welcome_wait_onboarding !== false ? 'wait' : 'instant';
   const welcomeDel = cfg.welcome_delete_mode || '24h';
+  const joinRoles = Array.isArray(cfg.join_role_ids) ? cfg.join_role_ids : [];
+  const joinRoleLine = joinRoles.length
+    ? `${joinRoles.map(id => `<@&${id}>`).join(' ')} *(${cfg.join_roles_include_bots ? 'humans + bots' : 'humans only'})*`
+    : '*none*';
 
   return {
-    subtitle: 'welcome, templates, ignores & access',
+    subtitle: 'welcome, join roles, templates & access',
     body:
       `${sp}   **welcome channel**  ·  ${welcomeCh}\n` +
       `${sp}   **welcome layout**  ·  \`${welcomeJson}\`   |   **ping role**  ·  ${welcomePing}\n` +
-      `${sp}   **onboarding**  ·  \`${welcomeOnb}\`   |   **delete on leave**  ·  \`${welcomeDel}\`\n\n` +
+      `${sp}   **onboarding**  ·  \`${welcomeOnb}\`   |   **delete on leave**  ·  \`${welcomeDel}\`\n` +
+      `${sp}   **join role(s)**  ·  ${joinRoleLine}\n\n` +
       `${sp}   **saved templates**  ·  \`${templates}\`\n` +
       `${sp}   **command access rules**  ·  \`${accessCount}\`\n\n` +
       `**ignored channels**\n${igLines}`,

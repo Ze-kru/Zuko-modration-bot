@@ -195,6 +195,38 @@ function buildSlashCommands() {
         .setName('test')
         .setDescription('Preview the configured welcome message in this channel')
       )
+    )
+    .addSubcommandGroup(g => g
+      .setName('joinrole')
+      .setDescription('Auto-assign role(s) when members join the server')
+      .addSubcommand(s => s
+        .setName('add')
+        .setDescription('Add a role to automatically give new members on join')
+        .addRoleOption(o => o.setName('role').setDescription('Role to assign on join').setRequired(true))
+      )
+      .addSubcommand(s => s
+        .setName('remove')
+        .setDescription('Remove a role from the auto join role list')
+        .addRoleOption(o => o.setName('role').setDescription('Role to remove').setRequired(true))
+      )
+      .addSubcommand(s => s
+        .setName('list')
+        .setDescription('View configured join role(s) and settings')
+      )
+      .addSubcommand(s => s
+        .setName('clear')
+        .setDescription('Disable & clear all configured join roles')
+      )
+      .addSubcommand(s => s
+        .setName('bots')
+        .setDescription('Choose whether bots also receive join roles')
+        .addBooleanOption(o => o.setName('include').setDescription('True = give join roles to bots too, False = humans only').setRequired(true))
+      )
+      .addSubcommand(s => s
+        .setName('screening')
+        .setDescription('Wait for Discord Membership Screening acceptance before assigning join roles')
+        .addBooleanOption(o => o.setName('wait').setDescription('True = wait until member passes screening (Recommended)').setRequired(true))
+      )
     );
 
   attachModAndLogSetupGroups(setup);
@@ -584,6 +616,84 @@ async function handleSetupSlash(interaction) {
         return replyV2(interaction, v2Notice(`${cross}   failed to send preview: \`${String(detail).slice(0, 300)}\``), { ephemeral: true });
       }
       return replyV2(interaction, v2Notice(`${check}   posted welcome preview in <#${interaction.channel.id}>.`), { ephemeral: true });
+    }
+  }
+
+  if (group === 'joinrole') {
+    const currentRoles = Array.isArray(cfg?.join_role_ids) ? [...cfg.join_role_ids] : [];
+
+    if (sub === 'list') {
+      const roleLines = currentRoles.length
+        ? currentRoles.map(id => `· <@&${id}>`).join('\n')
+        : '*none configured — add one with `/setup joinrole add`.*';
+      return replyV2(interaction, v2Panel({
+        title: `${getEmoji(cfg, 'modShield')}   **auto join roles**`,
+        body:
+          `${roleLines}\n\n` +
+          `**bots**  ·  \`${cfg?.join_roles_include_bots ? 'included' : 'skipped'}\`   |   ` +
+          `**screening wait**  ·  \`${cfg?.join_roles_wait_screening !== false ? 'on' : 'off'}\``,
+        accentColor: getEmbedColor(cfg),
+      }), { ephemeral: true, allowedMentions: { parse: [] } });
+    }
+
+    if (sub === 'clear') {
+      DB.setConfigField(gid, 'join_role_ids', []);
+      return replyV2(interaction, v2Notice(`${check}   cleared all auto join roles.`));
+    }
+
+    if (sub === 'bots') {
+      const include = interaction.options.getBoolean('include', true);
+      DB.setConfigField(gid, 'join_roles_include_bots', include);
+      return replyV2(interaction, v2Notice(
+        include
+          ? `${check}   auto join roles will now apply to **both humans and bots**.`
+          : `${check}   auto join roles will now apply to **humans only**.`
+      ));
+    }
+
+    if (sub === 'screening') {
+      const wait = interaction.options.getBoolean('wait', true);
+      DB.setConfigField(gid, 'join_roles_wait_screening', wait);
+      return replyV2(interaction, v2Notice(
+        wait
+          ? `${check}   join roles will wait until members complete Discord Membership Screening.`
+          : `${check}   join roles will apply immediately on join without waiting for screening.`
+      ));
+    }
+
+    const role = interaction.options.getRole('role', true);
+    if (sub === 'add') {
+      if (role.id === gid || role.managed) {
+        return replyV2(interaction, v2Notice(`${cross}   pick a regular assignable role (not \`@everyone\` or an integration/bot role).`), { ephemeral: true });
+      }
+      const botHighest = interaction.guild.members.me?.roles?.highest?.position ?? 0;
+      if (botHighest && role.position >= botHighest) {
+        return replyV2(interaction, v2Notice(
+          `${cross}   move ${BOT_NAME}'s highest role **above** <@&${role.id}> in Server Settings → Roles first.`
+        ), { ephemeral: true, allowedMentions: { parse: [] } });
+      }
+      if (currentRoles.includes(role.id)) {
+        return replyV2(interaction, v2Notice(`${getEmoji(cfg, 'modInfo')}   <@&${role.id}> is already an auto join role.`), { ephemeral: true, allowedMentions: { parse: [] } });
+      }
+      if (currentRoles.length >= 10) {
+        return replyV2(interaction, v2Notice(`${cross}   maximum of 10 auto join roles allowed.`), { ephemeral: true });
+      }
+      currentRoles.push(role.id);
+      DB.setConfigField(gid, 'join_role_ids', currentRoles);
+      return replyV2(interaction, v2Notice(
+        `${check}   added <@&${role.id}> to auto join roles.\n-# new members will now receive ${currentRoles.map(id => `<@&${id}>`).join(' ')}`
+      ), { allowedMentions: { parse: [] } });
+    }
+
+    if (sub === 'remove') {
+      const nextRoles = currentRoles.filter(id => id !== role.id);
+      if (nextRoles.length === currentRoles.length) {
+        return replyV2(interaction, v2Notice(`${cross}   <@&${role.id}> is not in the auto join role list.`), { ephemeral: true, allowedMentions: { parse: [] } });
+      }
+      DB.setConfigField(gid, 'join_role_ids', nextRoles);
+      return replyV2(interaction, v2Notice(
+        `${check}   removed <@&${role.id}> from auto join roles.${nextRoles.length ? `\n-# remaining  ·  ${nextRoles.map(id => `<@&${id}>`).join(' ')}` : ''}`
+      ), { allowedMentions: { parse: [] } });
     }
   }
 

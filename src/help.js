@@ -75,6 +75,7 @@ const ADMIN_CATEGORIES = [
       { name: `/setup status [status] [type] [text]`, desc: 'change bot status (online/idle/dnd) and activity text' },
       { name: `/setup view · /setup action`, desc: 'inspect config or toggle staff mod permissions' },
       { name: `/setup welcome ...`, desc: 'welcome channel, JSON code/file, onboarding wait & leave delete' },
+      { name: `/setup joinrole add|remove|list|clear|bots`, desc: 'auto-assign role(s) when members join the server' },
       { name: `/setup mod ...  ·  /setup admin ...`, desc: 'configure mod, admin, mute, immune & appeal settings' },
       { name: `/setup logs set|clear|ignore-role|ignore-user`, desc: 'configure audit & event logs' },
       { name: `/setup emojis sync|list|set|reset`, desc: 'sync Developer Portal emojis or override slots' },
