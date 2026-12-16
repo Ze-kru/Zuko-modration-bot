@@ -1,0 +1,1061 @@
+'use strict';
+
+const { SlashCommandBuilder, ChannelType, ComponentType, REST, Routes } = require('discord.js');
+const DB = require('../../db');
+const {
+  BOT_NAME, EMOJIS, DEFAULT_EMBED_COLOR, IGNORE_CATEGORIES, applyPortalEmojis,
+} = require('../constants');
+const {
+  fmt, fmtDuration, parseHexColor, formatHexColor, getEmoji, getEmbedColor,
+  isOwner, isOwnerOrAdmin, isAuthorized, GRANTABLE_COMMANDS, hasCommandAccess, applyBotPresence,
+} = require('../utils');
+const {
+  ActionRowBuilder, ButtonBuilder, ButtonStyle,
+  v2Panel, v2Notice, v2Payload, replyV2, sendV2,
+} = require('../v2');
+const { sendHelpMenu } = require('../help');
+const { VIEW_CATEGORIES, sendConfigView } = require('../configView');
+const {
+  isModAdmin, handleStaffActionToggleButton, handleModAppealInteraction, replyNoModPerms,
+} = require('../features/moderation');
+const {
+  attachModAndLogSetupGroups, handleSetupModAndLogsSlash, buildModSlashCommands, handleModSlash,
+} = require('./modSlash');
+const { sendWhoisCard } = require('../features/whois');
+const {
+  downloadAttachmentText, downloadAttachmentBuffer, parseTemplateInput,
+  handleTemplateSlash, handleTemplateAutocomplete, handleTemplateModalSubmit,
+} = require('../features/templates');
+const {
+  buildWelcomePayload, getMissingWelcomeAttachments, handleWelcomeQuickPingButton, showWelcomeJsonModal, handleWelcomeModalSubmit,
+} = require('../features/welcome');
+const {
+  buildMessageScanProgressPanel, handleMessageScanButton, scanGuildMessageHistory, requestStopMessageScan,
+} = require('../features/messages');
+const {
+  DEFAULT_LEVEL_COOLDOWN_MS, syncGuildLevelsFromMessageStats, backfillLevelRoles,
+  isLevelIgnored, resetUserLevel, setUserLevelIgnored, getLevelSettings, getLevelRoleMap,
+  handleLevelCardReply, handleLevelLeaderboardReply,
+} = require('../features/leveling');
+
+const TEXT_CH = [ChannelType.GuildText, ChannelType.GuildAnnouncement];
+const IGNORE_CHOICES = Object.entries(IGNORE_CATEGORIES).map(([value, meta]) => ({
+  name: `${meta.label} (${value})`,
+  value,
+}));
+
+async function syncApplicationEmojis(client) {
+  if (!client?.user?.id) return { bound: 0, total: 0 };
+  try {
+    const res = await client.rest.get(`/applications/${client.user.id}/emojis`);
+    const items = Array.isArray(res?.items) ? res.items : (Array.isArray(res) ? res : []);
+    return applyPortalEmojis(items);
+  } catch (err) {
+    console.warn('[Emojis] Could not fetch application emojis:', err.message);
+    return { bound: 0, total: Object.keys(EMOJIS).length };
+  }
+}
+
+async function createLongScanUpdater(interaction) {
+  await interaction.deferReply();
+  const replyMsg = await interaction.fetchReply().catch(() => null);
+  let editing = false;
+
+  const editStatus = async (components) => {
+    if (editing) return;
+    editing = true;
+    const payload = v2Payload(components, { allowedMentions: { parse: [] }, guildId: interaction.guild.id });
+    try {
+      if (Date.now() - interaction.createdTimestamp < 12 * 60 * 1000) {
+        const edited = await interaction.editReply(payload).catch(() => null);
+        if (edited) return true;
+      }
+      if (replyMsg && interaction.channel?.messages) {
+        const edited = await interaction.channel.messages.edit(replyMsg.id, payload).catch(() => null);
+        if (edited) return true;
+      }
+      return false;
+    } finally {
+      editing = false;
+    }
+  };
+
+  const finish = async (components) => {
+    const payload = v2Payload(components, { allowedMentions: { parse: [] }, guildId: interaction.guild.id });
+    if (Date.now() - interaction.createdTimestamp < 12 * 60 * 1000) {
+      const edited = await interaction.editReply(payload).catch(() => null);
+      if (edited) return edited;
+    }
+    if (replyMsg && interaction.channel?.messages) {
+      const edited = await interaction.channel.messages.edit(replyMsg.id, payload).catch(() => null);
+      if (edited) return edited;
+    }
+    if (interaction.channel) {
+      return sendV2(interaction.channel, components, { allowedMentions: { parse: [] }, guildId: interaction.guild.id });
+    }
+    return null;
+  };
+
+  return { editStatus, finish };
+}
+
+function buildSlashCommands() {
+  const setup = new SlashCommandBuilder()
+    .setName('setup')
+    .setDescription(`Configure ${BOT_NAME} server settings`)
+    .addSubcommand(s => s
+      .setName('view')
+      .setDescription('View server settings')
+      .addStringOption(o => o.setName('section').setDescription('Jump to a config section').setAutocomplete(true))
+    )
+    .addSubcommand(s => s
+      .setName('color')
+      .setDescription('Set the single general embed color across Zuko')
+      .addStringOption(o => o.setName('hex').setDescription('Hex color (e.g. #18191C) or "reset"').setRequired(true))
+    )
+    .addSubcommand(s => s
+      .setName('status')
+      .setDescription('Change Zuko\'s Discord status (online/idle/dnd/invisible) & activity sentence')
+      .addStringOption(o => o.setName('status').setDescription('Online status').addChoices(
+        { name: 'Online', value: 'online' },
+        { name: 'Idle', value: 'idle' },
+        { name: 'Do Not Disturb (DND)', value: 'dnd' },
+        { name: 'Invisible / Offline', value: 'invisible' },
+      ))
+      .addStringOption(o => o.setName('type').setDescription('Activity type').addChoices(
+        { name: 'Watching', value: 'watching' },
+        { name: 'Playing', value: 'playing' },
+        { name: 'Listening to', value: 'listening' },
+        { name: 'Competing in', value: 'competing' },
+        { name: 'Custom Status', value: 'custom' },
+        { name: 'Clear Activity', value: 'none' },
+      ))
+      .addStringOption(o => o.setName('text').setDescription('Activity sentence (supports {servers} and {members})').setMaxLength(128))
+      .addBooleanOption(o => o.setName('clear').setDescription('Clear the activity sentence completely'))
+    )
+    .addSubcommandGroup(g => g
+      .setName('emojis')
+      .setDescription('Sync or override Developer Portal emojis')
+      .addSubcommand(s => s.setName('sync').setDescription('Fetch & bind all zuko_* emojis from Discord Developer Portal'))
+      .addSubcommand(s => s.setName('list').setDescription('List all emoji slots and current bindings'))
+      .addSubcommand(s => s
+        .setName('set')
+        .setDescription('Override an emoji slot manually')
+        .addStringOption(o => o.setName('slot').setDescription('Emoji slot').setRequired(true).setAutocomplete(true))
+        .addStringOption(o => o.setName('emoji').setDescription('Emoji (<:name:id> or unicode)').setRequired(true))
+      )
+      .addSubcommand(s => s
+        .setName('reset')
+        .setDescription('Reset an emoji slot back to portal default')
+        .addStringOption(o => o.setName('slot').setDescription('Emoji slot').setRequired(true).setAutocomplete(true))
+      )
+    )
+    .addSubcommandGroup(g => g
+      .setName('welcome')
+      .setDescription('Configure welcome channel, custom JSON layout & delete-on-leave')
+      .addSubcommand(s => s
+        .setName('channel')
+        .setDescription('Set or disable the welcome channel')
+        .addChannelOption(o => o.setName('channel').setDescription('Welcome channel').addChannelTypes(...TEXT_CH))
+        .addBooleanOption(o => o.setName('clear').setDescription('Disable welcome messages'))
+      )
+      .addSubcommand(s => s
+        .setName('set-json')
+        .setDescription('Upload a custom welcome embed or Components V2 JSON (file, code, or modal)')
+        .addAttachmentOption(o => o.setName('file').setDescription('Upload a .json/.txt file (Discohook / V2 JSON)'))
+        .addStringOption(o => o.setName('code').setDescription('Or paste inline JSON directly (omit to open modal)'))
+        .addAttachmentOption(o => o.setName('image').setDescription('Optional image/gif used as attachment://filename in your JSON'))
+      )
+      .addSubcommand(s => s
+        .setName('reset-json')
+        .setDescription('Reset welcome message back to default Zuko plain V2 card')
+      )
+      .addSubcommand(s => s
+        .setName('pingrole')
+        .setDescription('Set or clear the quick ping button role on default welcome cards')
+        .addRoleOption(o => o.setName('role').setDescription('Ping role'))
+        .addBooleanOption(o => o.setName('clear').setDescription('Remove quick ping role'))
+      )
+      .addSubcommand(s => s
+        .setName('onboarding')
+        .setDescription('Wait for Discord onboarding completion before posting welcome')
+        .addBooleanOption(o => o.setName('wait').setDescription('True = wait up to 30s for onboarding, False = post on join').setRequired(true))
+      )
+      .addSubcommand(s => s
+        .setName('delete-on-leave')
+        .setDescription('Auto-delete the welcome message if the member leaves')
+        .addStringOption(o => o.setName('mode').setDescription('Leave deletion window').setRequired(true).addChoices(
+          { name: 'Within 24 hours (Default)', value: '24h' },
+          { name: 'Within 7 days', value: '7d' },
+          { name: 'Always delete on leave', value: 'always' },
+          { name: 'Off (Never delete)', value: 'off' },
+        ))
+      )
+      .addSubcommand(s => s
+        .setName('test')
+        .setDescription('Preview the configured welcome message in this channel')
+      )
+    );
+
+  attachModAndLogSetupGroups(setup);
+
+  const help = new SlashCommandBuilder()
+    .setName('help')
+    .setDescription(`View ${BOT_NAME} commands`);
+
+  const ahelp = new SlashCommandBuilder()
+    .setName('ahelp')
+    .setDescription('View staff & admin command menu')
+    .addStringOption(o => o.setName('category').setDescription('Jump to category').addChoices(
+      { name: 'Moderation', value: 'moderation' },
+      { name: 'Channels & Roles', value: 'channels' },
+      { name: 'Say & Templates', value: 'templates' },
+      { name: 'Setup & Leveling', value: 'setup' },
+    ));
+
+  const say = new SlashCommandBuilder()
+    .setName('say')
+    .setDescription(`Make ${BOT_NAME} say a message (Staff+)`)
+    .addStringOption(o => o.setName('message').setDescription('Message content to send').setRequired(true).setMaxLength(2000))
+    .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
+    .addStringOption(o => o.setName('reply_to').setDescription('Optional message ID in target channel to reply to'))
+    .addBooleanOption(o => o.setName('allow_pings').setDescription('Allow user/role mentions (Admin+ only)'));
+
+  const template = new SlashCommandBuilder()
+    .setName('template')
+    .setDescription('Upload embed/V2 JSON templates and post them to a set channel (Staff+)')
+    .addSubcommand(s => s
+      .setName('create')
+      .setDescription('Create a template by uploading .json or pasting JSON code')
+      .addStringOption(o => o.setName('name').setDescription('Template name (e.g. rules)').setRequired(true).setMaxLength(60))
+      .addChannelOption(o => o.setName('channel').setDescription('Target channel where /template send will post it').addChannelTypes(...TEXT_CH))
+      .addAttachmentOption(o => o.setName('file').setDescription('Upload a .json embed / Components V2 file (omit to paste in modal)'))
+      .addStringOption(o => o.setName('code').setDescription('Optional inline JSON or text (omit to paste in modal)').setMaxLength(2000))
+      .addBooleanOption(o => o.setName('post_now').setDescription('Immediately post in the target channel after saving'))
+    )
+    .addSubcommand(s => s
+      .setName('set-json')
+      .setDescription('Upload or replace JSON code for a template (creates if missing)')
+      .addStringOption(o => o.setName('name').setDescription('Template name').setRequired(true).setAutocomplete(true).setMaxLength(60))
+      .addChannelOption(o => o.setName('channel').setDescription('Target channel to post in').addChannelTypes(...TEXT_CH))
+      .addAttachmentOption(o => o.setName('file').setDescription('Optional .json file (leave empty to paste JSON in modal)'))
+      .addStringOption(o => o.setName('code').setDescription('Optional inline JSON').setMaxLength(2000))
+      .addBooleanOption(o => o.setName('post_now').setDescription('Immediately post in the target channel after saving'))
+    )
+    .addSubcommand(s => s
+      .setName('set-channel')
+      .setDescription('Set or clear the default posting channel for a template')
+      .addStringOption(o => o.setName('name').setDescription('Template name').setRequired(true).setAutocomplete(true))
+      .addChannelOption(o => o.setName('channel').setDescription('Target channel').addChannelTypes(...TEXT_CH))
+      .addBooleanOption(o => o.setName('clear').setDescription('Clear saved target channel'))
+    )
+    .addSubcommand(s => s
+      .setName('send')
+      .setDescription('Post a saved template in its set channel (or a chosen channel)')
+      .addStringOption(o => o.setName('name').setDescription('Template name').setRequired(true).setAutocomplete(true))
+      .addChannelOption(o => o.setName('channel').setDescription('Override channel (defaults to template channel or current)').addChannelTypes(...TEXT_CH))
+      .addStringOption(o => o.setName('reply_to').setDescription('Optional message ID to reply to'))
+      .addBooleanOption(o => o.setName('allow_pings').setDescription('Allow user/role mentions (Admin+ only)'))
+    )
+    .addSubcommand(s => s
+      .setName('edit')
+      .setDescription('Edit an existing template JSON via modal or .json upload')
+      .addStringOption(o => o.setName('name').setDescription('Template name').setRequired(true).setAutocomplete(true))
+      .addAttachmentOption(o => o.setName('file').setDescription('Optional .json file replacement'))
+      .addChannelOption(o => o.setName('channel').setDescription('Update default target channel').addChannelTypes(...TEXT_CH))
+    )
+    .addSubcommand(s => s
+      .setName('preview')
+      .setDescription('Preview a saved template privately')
+      .addStringOption(o => o.setName('name').setDescription('Template name').setRequired(true).setAutocomplete(true))
+    )
+    .addSubcommand(s => s
+      .setName('json')
+      .setDescription('Download the raw saved JSON of a template')
+      .addStringOption(o => o.setName('name').setDescription('Template name').setRequired(true).setAutocomplete(true))
+    )
+    .addSubcommand(s => s.setName('list').setDescription('List all saved templates'))
+    .addSubcommand(s => s
+      .setName('delete')
+      .setDescription('Delete a saved template')
+      .addStringOption(o => o.setName('name').setDescription('Template name').setRequired(true).setAutocomplete(true))
+    );
+
+  const whois = new SlashCommandBuilder()
+    .setName('whois')
+    .setDescription('Inspect member info, account/join age, roles & activity (Staff+)')
+    .addUserOption(o => o.setName('user').setDescription('User to inspect (defaults to you)'));
+
+  const levelCmd = new SlashCommandBuilder()
+    .setName('level')
+    .setDescription('Text & 5-minute voice leveling, leaderboard & settings')
+    .addSubcommand(s => s
+      .setName('view')
+      .setDescription('View your (or another member\'s) level, chat & voice progress')
+      .addUserOption(o => o.setName('user').setDescription('Member to inspect (defaults to you)'))
+    )
+    .addSubcommand(s => s
+      .setName('leaderboard')
+      .setDescription('View top members by level, chat, or voice')
+      .addStringOption(o => o.setName('mode').setDescription('Ranking mode').addChoices(
+        { name: 'Combined Level (Chat + Voice)', value: 'all' },
+        { name: 'Voice Time', value: 'voice' },
+        { name: 'Chat Messages', value: 'text' },
+      ))
+    )
+    .addSubcommand(s => s
+      .setName('channel')
+      .setDescription('Set or disable the level-up announcement channel (Admin+)')
+      .addChannelOption(o => o.setName('channel').setDescription('Announcement channel').addChannelTypes(...TEXT_CH))
+      .addBooleanOption(o => o.setName('disable').setDescription('Disable level-up announcements'))
+    )
+    .addSubcommand(s => s
+      .setName('config')
+      .setDescription('Configure text & 5-minute voice leveling (Admin+)')
+      .addBooleanOption(o => o.setName('enabled').setDescription('Enable or pause leveling'))
+      .addBooleanOption(o => o.setName('voice_enabled').setDescription('Enable or pause 5-min VC leveling'))
+      .addIntegerOption(o => o.setName('cooldown').setDescription('Seconds between counted messages (0-300, default 5)').setMinValue(0).setMaxValue(300))
+      .addIntegerOption(o => o.setName('msg_xp').setDescription('XP per eligible message (default 20)').setMinValue(1).setMaxValue(1000))
+      .addIntegerOption(o => o.setName('vc_xp').setDescription('XP awarded per VC interval (default 50)').setMinValue(1).setMaxValue(2000))
+      .addIntegerOption(o => o.setName('vc_interval_min').setDescription('Minutes in VC per reward tick (default 5)').setMinValue(1).setMaxValue(60))
+      .addBooleanOption(o => o.setName('ignore_commands').setDescription('Exclude prefix commands from leveling'))
+      .addBooleanOption(o => o.setName('vc_ignore_self_deaf').setDescription('Pause VC XP while self-deafened'))
+      .addBooleanOption(o => o.setName('vc_require_non_alone').setDescription('Require 2+ humans in VC to earn VC XP'))
+      .addRoleOption(o => o.setName('level5_role').setDescription('Role awarded upon reaching Level 5'))
+      .addBooleanOption(o => o.setName('clear_level5_role').setDescription('Clear the Level 5 reward role'))
+      .addBooleanOption(o => o.setName('sync').setDescription('Sync levels from scanned message totals now'))
+    )
+    .addSubcommand(s => s
+      .setName('role')
+      .setDescription('Manage level milestone role rewards (Admin+)')
+      .addStringOption(o => o.setName('action').setDescription('Action').setRequired(true).addChoices(
+        { name: 'Set / Add', value: 'set' },
+        { name: 'Remove', value: 'remove' },
+        { name: 'List', value: 'list' },
+        { name: 'Clear All', value: 'clear' },
+      ))
+      .addIntegerOption(o => o.setName('level').setDescription('Level milestone (1-100)').setMinValue(1).setMaxValue(100))
+      .addRoleOption(o => o.setName('role').setDescription('Role to award at that level'))
+    )
+    .addSubcommand(s => s
+      .setName('reset')
+      .setDescription('Reset a member\'s level, text XP & voice XP back to 0 (Admin+)')
+      .addUserOption(o => o.setName('user').setDescription('Member whose level to reset').setRequired(true))
+    )
+    .addSubcommand(s => s
+      .setName('ignore')
+      .setDescription('Ignore or unignore a member\'s level progression (Admin+)')
+      .addUserOption(o => o.setName('user').setDescription('Member to toggle (omit to view list)'))
+      .addBooleanOption(o => o.setName('ignored').setDescription('Set True to ignore or False to unignore'))
+      .addBooleanOption(o => o.setName('reset_level').setDescription('Also reset their level back to 0'))
+    );
+
+  const messageScan = new SlashCommandBuilder()
+    .setName('message-scan')
+    .setDescription('Scan readable server channels & threads to sync message counts & levels (Admin+)')
+    .addBooleanOption(o => o.setName('stop').setDescription('Stop a currently running message scan'));
+
+  const ignore = new SlashCommandBuilder()
+    .setName('ignore')
+    .setDescription('Ignore specific channels for leveling or message counting (Admin+)')
+    .addSubcommand(s => s
+      .setName('set')
+      .setDescription('Ignore or enable a channel for a category')
+      .addStringOption(o => o.setName('category').setDescription('Category').setRequired(true).addChoices(...IGNORE_CHOICES))
+      .addChannelOption(o => o.setName('channel').setDescription('Channel').setRequired(true).addChannelTypes(...TEXT_CH, ChannelType.GuildVoice))
+      .addStringOption(o => o.setName('mode').setDescription('Action').setRequired(true).addChoices(
+        { name: 'Ignore', value: 'ignore' },
+        { name: 'Enable', value: 'enable' },
+      ))
+    )
+    .addSubcommand(s => s.setName('list').setDescription('List all ignored channels'));
+
+  const accessCmd = new SlashCommandBuilder()
+    .setName('access')
+    .setDescription('Grant or revoke role access to utility commands (Admin+)')
+    .addSubcommand(s => s
+      .setName('grant')
+      .setDescription('Allow a role to use a command')
+      .addStringOption(o => o.setName('command').setDescription('Command key (e.g. template, say, whois)').setRequired(true).setAutocomplete(true))
+      .addRoleOption(o => o.setName('role').setDescription('Role to grant access to').setRequired(true))
+    )
+    .addSubcommand(s => s
+      .setName('revoke')
+      .setDescription('Remove a role\'s access from a command')
+      .addStringOption(o => o.setName('command').setDescription('Command key').setRequired(true).setAutocomplete(true))
+      .addRoleOption(o => o.setName('role').setDescription('Role to remove').setRequired(true))
+    )
+    .addSubcommand(s => s
+      .setName('list')
+      .setDescription('List all role-based command access grants')
+      .addStringOption(o => o.setName('command').setDescription('Filter by command key').setAutocomplete(true))
+    )
+    .addSubcommand(s => s
+      .setName('clear')
+      .setDescription('Clear role overrides for one command or all commands')
+      .addStringOption(o => o.setName('command').setDescription('Command key (omit to clear all)').setAutocomplete(true))
+    );
+
+  return [
+    help, ahelp, setup, say, template, whois, levelCmd, messageScan, ignore, accessCmd,
+    ...buildModSlashCommands(),
+  ].map(c => c.toJSON());
+}
+
+async function registerSlashCommands(client) {
+  const token = process.env.BOT_TOKEN;
+  if (!token || !client.user?.id) return;
+  const rest = new REST({ version: '10' }).setToken(token);
+  const body = buildSlashCommands();
+
+  for (const guild of client.guilds.cache.values()) {
+    try {
+      await rest.put(Routes.applicationGuildCommands(client.user.id, guild.id), { body });
+      console.log(`[Slash] Registered ${body.length} commands in ${guild.name} (${guild.id})`);
+    } catch (err) {
+      console.error(`[Slash] Failed registering in ${guild.id}:`, err.message);
+    }
+  }
+}
+
+async function handleSetupSlash(interaction) {
+  const group = interaction.options.getSubcommandGroup(false);
+  const sub   = interaction.options.getSubcommand(true);
+  const gid   = interaction.guild.id;
+  const cfg   = DB.getConfig(gid);
+  const check = getEmoji(cfg, 'check');
+  const cross = getEmoji(cfg, 'cross');
+
+  if (!group && sub === 'view') {
+    if (!isAuthorized(interaction.member, cfg)) {
+      return replyV2(interaction, v2Notice(`${cross}   only staff, admins, or the owner can view config.`), { ephemeral: true });
+    }
+    const section = interaction.options.getString('section') || 'moderation';
+    return sendConfigView(interaction, interaction.user.id, gid, section);
+  }
+
+  if (!group && sub === 'action') {
+    if (!isModAdmin(interaction.member, cfg)) {
+      return replyV2(interaction, v2Notice(`${cross}   only mod admins, administrators, or the owner can configure staff moderation actions.`), { ephemeral: true });
+    }
+    return handleSetupModAndLogsSlash(interaction, group, sub);
+  }
+
+  if (!isOwnerOrAdmin(interaction.member)) {
+    return replyV2(interaction, v2Notice(`${cross}   only admins or the bot owner can change setup.`), { ephemeral: true });
+  }
+
+  if (group === 'mod' || group === 'logs' || group === 'admin') {
+    return handleSetupModAndLogsSlash(interaction, group, sub);
+  }
+
+  if (group === 'welcome') {
+    if (sub === 'channel') {
+      const clear = interaction.options.getBoolean('clear');
+      const ch = interaction.options.getChannel('channel');
+      if (clear) {
+        DB.setConfigField(gid, 'welcome_channel_id', null);
+        return replyV2(interaction, v2Notice(`${check}   disabled welcome messages.`));
+      }
+      if (!ch) {
+        return replyV2(interaction, v2Notice(`${cross}   pick a \`channel\` or pass \`clear: True\`.`), { ephemeral: true });
+      }
+      DB.setConfigField(gid, 'welcome_channel_id', ch.id);
+      return replyV2(interaction, v2Notice(`${check}   welcome channel set to <#${ch.id}>.`));
+    }
+
+    if (sub === 'set-json') {
+      const file = interaction.options.getAttachment('file');
+      const inlineCode = interaction.options.getString('code');
+      const imageAtt = interaction.options.getAttachment('image');
+      if (!file && !inlineCode && !imageAtt) {
+        return showWelcomeJsonModal(interaction);
+      }
+
+      if (file || imageAtt) {
+        await interaction.deferReply({ ephemeral: true });
+      }
+
+      let savedAttachments = Array.isArray(cfg?.welcome_attachments) ? [...cfg.welcome_attachments] : [];
+      if (imageAtt) {
+        try {
+          const buf = await downloadAttachmentBuffer(imageAtt.url, 2 * 1024 * 1024);
+          const fname = String(imageAtt.name || 'image.png').trim();
+          savedAttachments = [
+            ...savedAttachments.filter(a => String(a.name || '').toLowerCase() !== fname.toLowerCase()),
+            { name: fname, base64: buf.toString('base64') },
+          ].slice(-5);
+          DB.setConfigField(gid, 'welcome_attachments', savedAttachments);
+        } catch (err) {
+          return replyV2(interaction, v2Notice(`${cross}   image upload failed: ${err.message}`), { ephemeral: true });
+        }
+      }
+
+      if (!file && !inlineCode) {
+        const currentSpec = cfg?.welcome_custom_json;
+        const missing = currentSpec ? getMissingWelcomeAttachments(currentSpec, savedAttachments) : [];
+        const extra = missing.length
+          ? `\n${getEmoji(cfg, 'modWarn')}   still missing: ${missing.map(m => `\`attachment://${m}\``).join(', ')}`
+          : '\n-# run `/setup welcome test` to preview';
+        return replyV2(interaction, v2Notice(
+          `${check}   attached \`${imageAtt.name}\` for welcome messages.${extra}`
+        ), { ephemeral: true });
+      }
+
+      let rawText = inlineCode || '';
+      if (file) {
+        try {
+          rawText = await downloadAttachmentText(file.url);
+        } catch (err) {
+          return replyV2(interaction, v2Notice(`${cross}   ${err.message}`), { ephemeral: true });
+        }
+      }
+
+      const parsed = parseTemplateInput(rawText, gid, { allowPlainFallback: true });
+      if (!parsed.ok) {
+        return replyV2(interaction, v2Notice(`${cross}   ${parsed.error}`), { ephemeral: true });
+      }
+      DB.setConfigField(gid, 'welcome_custom_json', parsed.spec);
+      const missing = getMissingWelcomeAttachments(parsed.spec, savedAttachments);
+      const missingNote = missing.length
+        ? `\n\n${getEmoji(cfg, 'modWarn')}   **missing attachment file${missing.length > 1 ? 's' : ''}:** ${missing.map(m => `\`attachment://${m}\``).join(', ')}\n-# discohook \`blob:\` links cannot be fetched — attach the file with \`/setup welcome set-json image:<file>\` or use an \`https://\` image link`
+        : `\n-# preview anytime with \`/setup welcome test\``;
+      return replyV2(interaction, v2Notice(
+        `${check}   saved custom **${parsed.spec.mode}** welcome JSON.${missingNote}`
+      ), { ephemeral: true });
+    }
+
+    if (sub === 'reset-json') {
+      DB.setConfigField(gid, 'welcome_custom_json', null);
+      DB.setConfigField(gid, 'welcome_attachments', null);
+      return replyV2(interaction, v2Notice(`${check}   reset welcome layout to default Zuko plain V2 card.`));
+    }
+
+    if (sub === 'pingrole') {
+      const clear = interaction.options.getBoolean('clear');
+      const role = interaction.options.getRole('role');
+      if (clear) {
+        DB.setConfigField(gid, 'welcome_ping_role_id', null);
+        return replyV2(interaction, v2Notice(`${check}   cleared welcome quick ping role.`));
+      }
+      if (!role || role.id === gid || role.managed) {
+        return replyV2(interaction, v2Notice(`${cross}   pick a regular assignable role (or pass \`clear: True\`).`), { ephemeral: true });
+      }
+      DB.setConfigField(gid, 'welcome_ping_role_id', role.id);
+      return replyV2(interaction, v2Notice(`${check}   welcome quick ping role set to <@&${role.id}>.`), { allowedMentions: { parse: [] } });
+    }
+
+    if (sub === 'onboarding') {
+      const wait = interaction.options.getBoolean('wait', true);
+      DB.setConfigField(gid, 'welcome_wait_onboarding', wait);
+      return replyV2(interaction, v2Notice(
+        wait
+          ? `${check}   welcome will wait for Discord onboarding completion (30s fallback).`
+          : `${check}   welcome will post immediately on join.`
+      ));
+    }
+
+    if (sub === 'delete-on-leave') {
+      const mode = interaction.options.getString('mode', true);
+      DB.setConfigField(gid, 'welcome_delete_mode', mode);
+      return replyV2(interaction, v2Notice(`${check}   welcome delete-on-leave set to **${mode}**.`));
+    }
+
+    if (sub === 'test') {
+      await interaction.deferReply({ ephemeral: true });
+      const missing = cfg?.welcome_custom_json
+        ? getMissingWelcomeAttachments(cfg.welcome_custom_json, cfg.welcome_attachments)
+        : [];
+      if (missing.length) {
+        return replyV2(interaction, v2Notice(
+          `${cross}   JSON references missing local file${missing.length > 1 ? 's' : ''}: ${missing.map(m => `\`attachment://${m}\``).join(', ')}\n` +
+          `-# discohook \`blob:\` links only live in your browser — upload it with \`/setup welcome set-json image:<file>\` or swap \`attachment://...\` for a direct \`https://\` link`
+        ), { ephemeral: true });
+      }
+      const payload = buildWelcomePayload(interaction.guild, interaction.member, { isTest: true });
+      let sendErr = null;
+      const sent = await interaction.channel.send(payload).catch(err => {
+        sendErr = err;
+        console.error('[Welcome Test] error:', err?.rawError || err?.message);
+        return null;
+      });
+      if (!sent) {
+        const detail = sendErr?.rawError?.message || sendErr?.message || 'unknown Discord API error';
+        return replyV2(interaction, v2Notice(`${cross}   failed to send preview: \`${String(detail).slice(0, 300)}\``), { ephemeral: true });
+      }
+      return replyV2(interaction, v2Notice(`${check}   posted welcome preview in <#${interaction.channel.id}>.`), { ephemeral: true });
+    }
+  }
+
+  if (!group && sub === 'color') {
+    const raw = interaction.options.getString('hex', true).trim();
+    if (raw.toLowerCase() === 'reset') {
+      DB.setConfigField(gid, 'embed_color', undefined);
+      return replyV2(interaction, v2Notice(`${check}   reset general embed color to \`${formatHexColor(DEFAULT_EMBED_COLOR)}\`.`));
+    }
+    const parsed = parseHexColor(raw);
+    if (parsed === null) {
+      return replyV2(interaction, v2Notice(`${cross}   invalid hex color — example: \`#18191C\` or \`reset\`.`), { ephemeral: true });
+    }
+    DB.setConfigField(gid, 'embed_color', parsed);
+    return replyV2(interaction, v2Notice(`${check}   updated general embed color across ${BOT_NAME} to \`${formatHexColor(parsed)}\`.`));
+  }
+
+  if (!group && sub === 'status') {
+    const nextStatus = interaction.options.getString('status');
+    const nextType   = interaction.options.getString('type');
+    const nextText   = interaction.options.getString('text');
+    const clearAct   = interaction.options.getBoolean('clear');
+    const cur        = DB.getBotPresence();
+
+    if (!nextStatus && !nextType && nextText === null && !clearAct) {
+      const actLabel = cur.activity_type !== 'none' && cur.activity_text
+        ? `${cur.activity_type} "${cur.activity_text}"`
+        : 'none';
+      return replyV2(interaction, v2Notice(
+        `${getEmoji(cfg, 'modInfo')}   **current bot status:** \`${cur.status}\`   |   **activity:** \`${actLabel}\`\n` +
+        `-# pass \`status\`, \`type\`, \`text\`, or \`clear: True\` to update`
+      ), { ephemeral: true });
+    }
+
+    const patch = {};
+    if (nextStatus) patch.status = nextStatus;
+    if (clearAct || nextType === 'none') {
+      patch.activity_type = 'none';
+      patch.activity_text = '';
+    } else {
+      if (nextType) patch.activity_type = nextType;
+      if (nextText !== null) {
+        patch.activity_text = nextText.trim();
+        if (!nextType && cur.activity_type === 'none') patch.activity_type = 'watching';
+      }
+    }
+
+    const saved   = DB.setBotPresence(patch);
+    const applied = applyBotPresence(interaction.client, saved);
+    const actDesc = applied?.activity_type && applied.activity_type !== 'none' && applied.activity_text
+      ? `**${applied.activity_type}** \`${applied.activity_text}\``
+      : '*cleared*';
+    return replyV2(interaction, v2Notice(
+      `${check}   updated ${BOT_NAME} presence  ·  **status** \`${saved.status}\`  |  **activity** ${actDesc}`
+    ));
+  }
+
+  if (group === 'emojis') {
+    if (sub === 'sync') {
+      await interaction.deferReply({ ephemeral: true });
+      const res = await syncApplicationEmojis(interaction.client);
+      return replyV2(interaction, v2Notice(
+        `${getEmoji(DB.getConfig(gid), 'check')}   synced **${res.bound}/${res.total}** portal emojis from Discord Developer Portal.`
+      ), { ephemeral: true });
+    }
+
+    const emojis = { ...(cfg?.emojis || {}) };
+    if (sub === 'list') {
+      const lines = Object.keys(EMOJIS).map(k =>
+        `\`${k}\`  ·  ${emojis[k] || EMOJIS[k]}${emojis[k] ? ' *(override)*' : ''}`
+      ).join('\n');
+      return replyV2(interaction, v2Panel({
+        title: `${getEmoji(cfg, 'sparkle')}   **emoji slots**`,
+        body: lines,
+        footer: 'use /setup emojis sync after uploading to Developer Portal, or /setup emojis set',
+        accentColor: getEmbedColor(cfg),
+      }), { ephemeral: true });
+    }
+
+    const slot = interaction.options.getString('slot', true).trim();
+    if (!(slot in EMOJIS)) {
+      return replyV2(interaction, v2Notice(`${cross}   unknown emoji slot \`${slot}\` — run \`/setup emojis list\`.`), { ephemeral: true });
+    }
+
+    if (sub === 'reset') {
+      delete emojis[slot];
+      DB.setConfigField(gid, 'emojis', emojis);
+      return replyV2(interaction, v2Notice(`${check}   reset emoji slot \`${slot}\` to ${EMOJIS[slot]}.`), { ephemeral: true });
+    }
+
+    const raw = interaction.options.getString('emoji', true).trim();
+    emojis[slot] = raw;
+    DB.setConfigField(gid, 'emojis', emojis);
+    return replyV2(interaction, v2Notice(`${check}   bound \`${slot}\` to ${raw}.`), { ephemeral: true });
+  }
+}
+
+async function handleSlashInteraction(client, interaction) {
+  if (interaction.isAutocomplete()) {
+    if (interaction.commandName === 'template' && handleTemplateAutocomplete(interaction)) return;
+    const focused = interaction.options.getFocused(true);
+    if (interaction.commandName === 'access' && focused?.name === 'command') {
+      const q = String(focused.value || '').toLowerCase();
+      const matches = Object.entries(GRANTABLE_COMMANDS)
+        .filter(([k, meta]) => k.includes(q) || meta.label.toLowerCase().includes(q) || meta.desc.toLowerCase().includes(q))
+        .slice(0, 25)
+        .map(([k, meta]) => ({ name: `${k} (${meta.label}) — ${meta.desc}`.slice(0, 100), value: k }));
+      return interaction.respond(matches).catch(() => {});
+    }
+    if (focused?.name === 'slot') {
+      const q = String(focused.value || '').toLowerCase();
+      const matches = Object.keys(EMOJIS)
+        .filter(k => k.toLowerCase().includes(q))
+        .slice(0, 25)
+        .map(k => ({ name: k, value: k }));
+      return interaction.respond(matches).catch(() => {});
+    }
+    if (interaction.commandName === 'setup' && focused?.name === 'section') {
+      const q = String(focused.value || '').toLowerCase();
+      const matches = VIEW_CATEGORIES
+        .filter(c => c.id.includes(q) || c.label.toLowerCase().includes(q) || c.summary.toLowerCase().includes(q))
+        .slice(0, 25)
+        .map(c => ({ name: `${c.label} — ${c.summary}`.slice(0, 100), value: c.id }));
+      return interaction.respond(matches).catch(() => {});
+    }
+    return;
+  }
+
+  if (interaction.isModalSubmit()) {
+    if (interaction.customId === 'welcome:modal:json') return handleWelcomeModalSubmit(interaction);
+    if (interaction.customId?.startsWith('tpl:modal:')) return handleTemplateModalSubmit(interaction);
+    if (interaction.customId?.startsWith('mod_app:')) return handleModAppealInteraction(client, interaction);
+    return;
+  }
+
+  if (interaction.isButton()) {
+    if (interaction.customId === 'welcome_ping' || interaction.customId === 'p_364463715065532423') {
+      return handleWelcomeQuickPingButton(interaction);
+    }
+    if (interaction.customId.startsWith('modact:toggle:')) return handleStaffActionToggleButton(interaction);
+    if (interaction.customId.startsWith('mod_app:')) return handleModAppealInteraction(client, interaction);
+    if (interaction.customId.startsWith('msgscan:')) return handleMessageScanButton(interaction);
+    return;
+  }
+
+  if (!interaction.isChatInputCommand() || !interaction.guild) return;
+
+  const cmd = interaction.commandName;
+  const gid = interaction.guild.id;
+  const cfg = DB.getConfig(gid);
+  const check = getEmoji(cfg, 'check');
+  const cross = getEmoji(cfg, 'cross');
+
+  if (await handleModSlash(client, interaction)) return;
+
+  if (cmd === 'help') {
+    return sendHelpMenu(interaction, interaction.user.id, client, false);
+  }
+
+  if (cmd === 'ahelp') {
+    if (!hasCommandAccess(interaction.member, cfg, 'ahelp')) {
+      return replyV2(interaction, v2Notice(`${cross}   you don't have permission to view the staff menu.`), { ephemeral: true });
+    }
+    const category = interaction.options.getString('category') || 'moderation';
+    return sendHelpMenu(interaction, interaction.user.id, client, true, category);
+  }
+
+  if (cmd === 'setup') return handleSetupSlash(interaction);
+
+  if (cmd === 'say') {
+    if (!hasCommandAccess(interaction.member, cfg, 'say')) return replyNoModPerms(interaction, cfg);
+    const text = interaction.options.getString('message', true);
+    const ch = interaction.options.getChannel('channel') || interaction.channel;
+    const replyTo = interaction.options.getString('reply_to')?.trim();
+    const allowPings = (interaction.options.getBoolean('allow_pings') ?? false) && isOwnerOrAdmin(interaction.member);
+
+    const payload = {
+      content: text,
+      allowedMentions: allowPings ? { parse: ['users', 'roles'] } : { parse: [] },
+    };
+    if (replyTo && /^\d{17,20}$/.test(replyTo)) {
+      payload.reply = { messageReference: replyTo, failIfNotExists: false };
+    }
+    const sent = await ch.send(payload).catch(() => null);
+    if (!sent) {
+      return replyV2(interaction, v2Notice(`${cross}   failed to send message in that channel.`), { ephemeral: true });
+    }
+    return replyV2(interaction, v2Notice(`${check}   sent in <#${ch.id}>.`), { ephemeral: true });
+  }
+
+  if (cmd === 'template') return handleTemplateSlash(interaction);
+
+  if (cmd === 'whois') {
+    if (!hasCommandAccess(interaction.member, cfg, 'whois')) {
+      return replyV2(interaction, v2Notice(`${cross}   only staff, admins, or authorized roles can use \`/whois\`.`), { ephemeral: true });
+    }
+    const targetUser = interaction.options.getUser('user') || interaction.user;
+    return sendWhoisCard(interaction, targetUser);
+  }
+
+  if (cmd === 'level') {
+    const sub = interaction.options.getSubcommand(true);
+    if (sub === 'view') {
+      const targetUser = interaction.options.getUser('user') || interaction.user;
+      const targetMember = targetUser.id === interaction.user.id
+        ? interaction.member
+        : await interaction.guild.members.fetch(targetUser.id).catch(() => null);
+      return handleLevelCardReply(interaction, targetUser, targetMember);
+    }
+    if (sub === 'leaderboard') {
+      const mode = interaction.options.getString('mode') || 'all';
+      return handleLevelLeaderboardReply(interaction, mode);
+    }
+    if (!isOwnerOrAdmin(interaction.member)) {
+      return replyV2(interaction, v2Notice(`${cross}   only admins or the server owner can configure leveling.`), { ephemeral: true });
+    }
+    if (sub === 'channel') {
+      const disable = interaction.options.getBoolean('disable');
+      const ch = interaction.options.getChannel('channel');
+      if (disable) {
+        DB.setConfigField(gid, 'level_channel_id', undefined);
+        return replyV2(interaction, v2Notice(`${check}   level-up announcements disabled.`), { ephemeral: true });
+      }
+      if (!ch) return replyV2(interaction, v2Notice(`${cross}   pick a \`channel\` or set \`disable: True\`.`), { ephemeral: true });
+      DB.setConfigField(gid, 'level_channel_id', ch.id);
+      return replyV2(interaction, v2Notice(`${check}   level-up announcements will be posted in <#${ch.id}>.`), { ephemeral: true });
+    }
+    if (sub === 'role') {
+      const action = interaction.options.getString('action', true);
+      const lvl = interaction.options.getInteger('level');
+      const role = interaction.options.getRole('role');
+      const curMap = { ...(cfg?.level_roles || {}) };
+      if (cfg?.level5_role_id && !curMap['5']) curMap['5'] = cfg.level5_role_id;
+
+      if (action === 'list') {
+        const lines = Object.keys(curMap).length
+          ? Object.entries(curMap).sort((a, b) => Number(a[0]) - Number(b[0])).map(([l, rid]) => `· **lv.${l}**  —  <@&${rid}>`).join('\n')
+          : '*no level role rewards configured.*';
+        return replyV2(interaction, v2Panel({
+          title: `${getEmoji(cfg, 'crown')}   **level role rewards**`,
+          body: lines,
+          accentColor: getEmbedColor(cfg),
+        }), { ephemeral: true, allowedMentions: { parse: [] } });
+      }
+      if (action === 'clear') {
+        DB.setConfigField(gid, 'level_roles', undefined);
+        DB.setConfigField(gid, 'level5_role_id', undefined);
+        return replyV2(interaction, v2Notice(`${check}   cleared all level role rewards.`), { ephemeral: true });
+      }
+      if (!lvl) return replyV2(interaction, v2Notice(`${cross}   provide a \`level\` (1–100).`), { ephemeral: true });
+      if (action === 'remove') {
+        delete curMap[String(lvl)];
+        if (lvl === 5) DB.setConfigField(gid, 'level5_role_id', undefined);
+        DB.setConfigField(gid, 'level_roles', Object.keys(curMap).length ? curMap : undefined);
+        return replyV2(interaction, v2Notice(`${check}   removed role reward for **level ${lvl}**.`), { ephemeral: true });
+      }
+      if (!role || role.id === gid || role.managed) {
+        return replyV2(interaction, v2Notice(`${cross}   pick a regular assignable \`role\`.`), { ephemeral: true });
+      }
+      curMap[String(lvl)] = role.id;
+      DB.setConfigField(gid, 'level_roles', curMap);
+      if (lvl === 5) DB.setConfigField(gid, 'level5_role_id', role.id);
+      const granted = await backfillLevelRoles(interaction.guild);
+      return replyV2(interaction, v2Notice(
+        `${check}   set **level ${lvl}** reward to <@&${role.id}>${granted ? ` *(granted to ${granted} eligible member(s))*` : ''}.`
+      ), { ephemeral: true, allowedMentions: { parse: [] } });
+    }
+    if (sub === 'config') {
+      const enabled = interaction.options.getBoolean('enabled');
+      const voiceEnabled = interaction.options.getBoolean('voice_enabled');
+      const cd = interaction.options.getInteger('cooldown');
+      const msgXp = interaction.options.getInteger('msg_xp');
+      const vcXp = interaction.options.getInteger('vc_xp');
+      const vcInt = interaction.options.getInteger('vc_interval_min');
+      const ignoreCmds = interaction.options.getBoolean('ignore_commands');
+      const vcIgnoreDeaf = interaction.options.getBoolean('vc_ignore_self_deaf');
+      const vcNonAlone = interaction.options.getBoolean('vc_require_non_alone');
+      const level5Role = interaction.options.getRole('level5_role');
+      const clearLevel5Role = interaction.options.getBoolean('clear_level5_role');
+      const doSync = interaction.options.getBoolean('sync');
+      const notes = [];
+
+      if (enabled !== null) { DB.setConfigField(gid, 'level_enabled', enabled); notes.push(`· **leveling**  —  ${enabled ? 'enabled' : 'paused'}`); }
+      if (voiceEnabled !== null) { DB.setConfigField(gid, 'level_voice_enabled', voiceEnabled); notes.push(`· **voice leveling**  —  ${voiceEnabled ? 'enabled' : 'paused'}`); }
+      if (cd !== null) { DB.setConfigField(gid, 'level_cooldown_ms', cd * 1000); notes.push(`· **cooldown**  —  \`${cd}s\``); }
+      if (msgXp !== null) { DB.setConfigField(gid, 'level_msg_xp', msgXp); notes.push(`· **message xp**  —  \`${msgXp} xp\``); }
+      if (vcXp !== null) { DB.setConfigField(gid, 'level_vc_xp', vcXp); notes.push(`· **voice xp**  —  \`${vcXp} xp\``); }
+      if (vcInt !== null) { DB.setConfigField(gid, 'level_vc_interval_min', vcInt); notes.push(`· **vc interval**  —  \`${vcInt}m\``); }
+      if (ignoreCmds !== null) { DB.setConfigField(gid, 'level_ignore_commands', ignoreCmds); notes.push(`· **ignore commands**  —  ${ignoreCmds ? 'yes' : 'no'}`); }
+      if (vcIgnoreDeaf !== null) { DB.setConfigField(gid, 'level_vc_ignore_self_deaf', vcIgnoreDeaf); notes.push(`· **ignore self-deaf**  —  ${vcIgnoreDeaf ? 'yes' : 'no'}`); }
+      if (vcNonAlone !== null) { DB.setConfigField(gid, 'level_vc_require_non_alone', vcNonAlone); notes.push(`· **require 2+ in vc**  —  ${vcNonAlone ? 'yes' : 'no'}`); }
+      if (clearLevel5Role) {
+        DB.setConfigField(gid, 'level5_role_id', undefined);
+        notes.push('· **level 5 role**  —  *cleared*');
+      } else if (level5Role) {
+        if (level5Role.id === gid || level5Role.managed) {
+          return replyV2(interaction, v2Notice(`${cross}   choose a regular assignable role.`), { ephemeral: true });
+        }
+        DB.setConfigField(gid, 'level5_role_id', level5Role.id);
+        const granted = await backfillLevelRoles(interaction.guild);
+        notes.push(`· **level 5 role**  —  <@&${level5Role.id}>${granted ? ` *(${granted} granted)*` : ''}`);
+      }
+      if (doSync) {
+        const res = syncGuildLevelsFromMessageStats(gid);
+        const granted = await backfillLevelRoles(interaction.guild);
+        notes.push(`· **synced stats**  —  **${fmt(res.syncedUsers)}** members (**${fmt(res.updatedCount)}** updated${granted ? `, **${granted}** got role` : ''})`);
+      }
+
+      const freshCfg = DB.getConfig(gid);
+      const s = getLevelSettings(freshCfg);
+      if (!notes.length) {
+        notes.push(
+          `· **status**  —  ${s.enabled ? 'active' : 'paused'}`,
+          `· **voice leveling**  —  ${s.voiceEnabled ? 'active' : 'paused'} (${s.vcXp} xp / ${s.vcIntervalMin}m)`,
+          `· **chat leveling**  —  ${s.msgXp} xp / msg (cooldown ${Math.round(s.cooldownMs / 1000)}s)`,
+          `· **announcements**  —  ${freshCfg?.level_channel_id ? `<#${freshCfg.level_channel_id}>` : '*disabled*'}`,
+          `· **ignore self-deaf / alone**  —  ${s.vcIgnoreSelfDeaf ? 'yes' : 'no'} / ${s.vcRequireNonAlone ? 'yes' : 'no'}`,
+        );
+      }
+      return replyV2(interaction, v2Panel({
+        title: `${getEmoji(cfg, 'crown')}   **leveling configuration**`,
+        body: notes.join('\n'),
+        accentColor: getEmbedColor(freshCfg),
+      }), { ephemeral: true, allowedMentions: { parse: [] } });
+    }
+    if (sub === 'reset') {
+      const targetUser = interaction.options.getUser('user', true);
+      if (targetUser.bot) return replyV2(interaction, v2Notice(`${cross}   bots do not have levels.`), { ephemeral: true });
+      await resetUserLevel(interaction.guild, targetUser.id);
+      return replyV2(interaction, v2Notice(`${check}   reset <@${targetUser.id}>'s level & XP back to **level 0**.`), {
+        ephemeral: true, allowedMentions: { parse: [] },
+      });
+    }
+    if (sub === 'ignore') {
+      const targetUser = interaction.options.getUser('user');
+      if (!targetUser) {
+        const list = Array.isArray(cfg?.level_ignored_users) ? cfg.level_ignored_users : [];
+        return replyV2(interaction, v2Panel({
+          title: `${getEmoji(cfg, 'modInfo')}   **level-ignored members**`,
+          body: list.length ? list.map(id => `· <@${id}>`).join('\n') : '*no members are currently excluded.*',
+          accentColor: getEmbedColor(cfg),
+        }), { ephemeral: true, allowedMentions: { parse: [] } });
+      }
+      if (targetUser.bot) return replyV2(interaction, v2Notice(`${cross}   bots are already excluded.`), { ephemeral: true });
+      const explicitFlag = interaction.options.getBoolean('ignored');
+      const resetFlag = interaction.options.getBoolean('reset_level') ?? false;
+      const nextIgnored = explicitFlag !== null ? explicitFlag : !isLevelIgnored(cfg, targetUser.id);
+      await setUserLevelIgnored(interaction.guild, targetUser.id, nextIgnored, { reset: resetFlag });
+      return replyV2(interaction, v2Notice(
+        nextIgnored
+          ? `${check}   <@${targetUser.id}> will now be ignored for level progression${resetFlag ? ' *(and reset to 0)*' : ''}.`
+          : `${check}   <@${targetUser.id}> is no longer ignored for level progression.`
+      ), { ephemeral: true, allowedMentions: { parse: [] } });
+    }
+  }
+
+  if (cmd === 'message-scan') {
+    if (!isOwnerOrAdmin(interaction.member)) {
+      return replyV2(interaction, v2Notice(`${cross}   only admins or the server owner can run a server message scan.`), { ephemeral: true });
+    }
+    if (interaction.options.getBoolean('stop')) {
+      const stopped = requestStopMessageScan(gid);
+      return replyV2(interaction, v2Notice(
+        stopped ? `${check}   stopping message scan and saving progress...` : `${getEmoji(cfg, 'modInfo')}   no message scan is currently running.`
+      ), { ephemeral: true });
+    }
+    const { editStatus, finish } = await createLongScanUpdater(interaction);
+    const res = await scanGuildMessageHistory(interaction.guild, {
+      onProgress: (snapshot) => editStatus(buildMessageScanProgressPanel(snapshot)),
+      startedBy: interaction.user.id,
+    });
+    if (res.ok && (!res.stopped || res.savedPartial)) syncGuildLevelsFromMessageStats(gid);
+    if (!res.ok) {
+      if (res.alreadyRunning && res.active) return finish(buildMessageScanProgressPanel(res.active));
+      return finish(v2Notice(`${cross}   ${res.error}`));
+    }
+    return finish(v2Panel({
+      title: `${res.stopped ? getEmoji(cfg, 'modWarn') : check}   **${res.stopped ? 'message scan stopped' : 'message scan complete'}**`,
+      body:
+        `· **channels**  —  **${fmt(res.channelsScanned)}**${res.channelsSkipped ? ` *(${res.channelsSkipped} skipped)*` : ''}\n` +
+        `· **messages counted**  —  **${fmt(res.totalMessagesScanned)}**\n` +
+        `· **members recorded**  —  **${fmt(res.userCount)}**` +
+        (res.elapsedMs ? `\n· **duration**  —  **${fmtDuration(res.elapsedMs)}**` : ''),
+      accentColor: getEmbedColor(cfg),
+    }));
+  }
+
+  if (cmd === 'ignore') {
+    if (!isOwnerOrAdmin(interaction.member)) {
+      return replyV2(interaction, v2Notice(`${cross}   only admins or the owner can manage channel ignores.`), { ephemeral: true });
+    }
+    const sub = interaction.options.getSubcommand(true);
+    if (sub === 'list') {
+      const ignored = DB.getIgnoredChannels(gid);
+      const lines = Object.entries(IGNORE_CATEGORIES).map(([k, meta]) => {
+        const ids = ignored[k] || [];
+        return `**${meta.label}** (\`${k}\`)\n${ids.length ? ids.map(id => `<#${id}>`).join(', ') : '*none*'}`;
+      }).join('\n\n');
+      return replyV2(interaction, v2Panel({
+        title: `${getEmoji(cfg, 'modInfo')}   **channel ignores**`,
+        body: lines,
+        accentColor: getEmbedColor(cfg),
+      }), { ephemeral: true });
+    }
+    const category = interaction.options.getString('category', true);
+    const channel  = interaction.options.getChannel('channel', true);
+    const ignoreIt = interaction.options.getString('mode', true) === 'ignore';
+    DB.setCategoryIgnored(gid, category, channel.id, ignoreIt);
+    const label = IGNORE_CATEGORIES[category]?.label || category;
+    return replyV2(interaction, v2Notice(
+      ignoreIt
+        ? `${check}   **${label}** will now be **ignored** in <#${channel.id}>.`
+        : `${check}   **${label}** is now **enabled** in <#${channel.id}>.`
+    ));
+  }
+
+  if (cmd === 'access') {
+    if (!isOwnerOrAdmin(interaction.member)) {
+      return replyV2(interaction, v2Notice(`${cross}   only admins or the server owner can manage role command access.`), { ephemeral: true });
+    }
+    const sub = interaction.options.getSubcommand(true);
+    if (sub === 'list') {
+      const filterCmd = interaction.options.getString('command')?.trim().toLowerCase();
+      if (filterCmd && !GRANTABLE_COMMANDS[filterCmd]) {
+        return replyV2(interaction, v2Notice(`${cross}   unknown command key \`${filterCmd}\`.`), { ephemeral: true });
+      }
+      const map = DB.getCommandAccessMap(gid);
+      const entries = Object.entries(map).filter(([k, rids]) => (!filterCmd || k === filterCmd) && Array.isArray(rids) && rids.length);
+      const body = entries.length
+        ? entries.map(([k, rids]) => `· **${k}** (${GRANTABLE_COMMANDS[k]?.label || k})  →  ${rids.map(id => `<@&${id}>`).join(', ')}`).join('\n')
+        : '*no custom role command grants configured.*';
+      return replyV2(interaction, v2Panel({
+        title: `${getEmoji(cfg, 'modShield')}   **role command access**`,
+        body,
+        accentColor: getEmbedColor(cfg),
+      }), { ephemeral: true, allowedMentions: { parse: [] } });
+    }
+    if (sub === 'clear') {
+      const targetCmd = interaction.options.getString('command')?.trim().toLowerCase() || null;
+      if (targetCmd && !GRANTABLE_COMMANDS[targetCmd]) {
+        return replyV2(interaction, v2Notice(`${cross}   unknown command key \`${targetCmd}\`.`), { ephemeral: true });
+      }
+      DB.clearCommandAccess(gid, targetCmd);
+      return replyV2(interaction, v2Notice(
+        targetCmd ? `${check}   cleared role access overrides for \`${targetCmd}\`.` : `${check}   cleared all custom role command access overrides.`
+      ), { ephemeral: true });
+    }
+    const cmdKey = interaction.options.getString('command', true).trim().toLowerCase();
+    const role = interaction.options.getRole('role', true);
+    if (!GRANTABLE_COMMANDS[cmdKey]) {
+      return replyV2(interaction, v2Notice(`${cross}   unknown command key \`${cmdKey}\`.`), { ephemeral: true });
+    }
+    if (role.id === gid || role.managed) {
+      return replyV2(interaction, v2Notice(`${cross}   pick a regular assignable role.`), { ephemeral: true });
+    }
+    if (sub === 'grant') {
+      const rolesAfter = DB.grantCommandAccessRole(gid, cmdKey, role.id);
+      return replyV2(interaction, v2Notice(
+        `${check}   granted <@&${role.id}> access to **${cmdKey}**.\n-# allowed  ·  ${rolesAfter.map(id => `<@&${id}>`).join(', ')}`
+      ), { ephemeral: true, allowedMentions: { parse: [] } });
+    }
+    if (sub === 'revoke') {
+      const rolesAfter = DB.revokeCommandAccessRole(gid, cmdKey, role.id);
+      return replyV2(interaction, v2Notice(
+        `${check}   revoked <@&${role.id}> access from **${cmdKey}**.${rolesAfter.length ? `\n-# remaining  ·  ${rolesAfter.map(id => `<@&${id}>`).join(', ')}` : ''}`
+      ), { ephemeral: true, allowedMentions: { parse: [] } });
+    }
+  }
+}
+
+module.exports = {
+  syncApplicationEmojis,
+  registerSlashCommands,
+  handleSlashInteraction,
+};

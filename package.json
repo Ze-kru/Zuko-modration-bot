@@ -1,0 +1,13 @@
+{
+  "name": "zuko-moderation-bot",
+  "version": "1.0.0",
+  "description": "Zuko — Plain Components V2 Moderation, Audit Logging, JSON Templates & Text/Voice Leveling Bot",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "discord.js": "^14.15.3",
+    "dotenv": "^16.4.5"
+  }
+}

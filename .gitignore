@@ -1,0 +1,7 @@
+node_modules/
+.env
+data.json
+data.json.tmp
+*.log
+*.zip
+sync-official.ps1
