@@ -2,6 +2,7 @@
 
 const { ModalBuilder, LabelBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
 const DB = require('../../db');
+const { logInfo, logWarn, logError } = require('../logger');
 const { COMPONENTS_V2_FLAG } = require('../constants');
 const {
   getEmoji, getEmbedColor, isOwnerOrAdmin, parseEmojiObject,
@@ -182,11 +183,12 @@ async function dispatchWelcome(guild, userId, joinedAt) {
 
   const payload = buildWelcomePayload(guild, member, { isTest: false });
   const sent = await ch.send(payload).catch(err => {
-    console.error('[Welcome] Failed to send welcome message:', err.message);
+    logError('WELCOME', `Failed to send welcome for ${member.user?.tag || member.id}`, err);
     return null;
   });
 
   if (sent) {
+    logInfo('WELCOME', `Posted welcome for ${member.user?.tag || member.id} in #${ch.name || ch.id} (${guild.name})`);
     DB.addWelcomeSent({
       guildId: guild.id,
       userId: member.id,
@@ -272,7 +274,7 @@ async function handleGuildMemberRemove(member) {
       const msg = await ch.messages.fetch(record.message_id).catch(() => null);
       if (msg) await msg.delete().catch(() => {});
     }
-    console.log(`[Welcome] Deleted welcome message for ${member.user?.tag || member.id} (mode=${mode})`);
+    logInfo('WELCOME', `Deleted welcome message for ${member.user?.tag || member.id} (mode=${mode})`);
   }
 }
 
@@ -402,9 +404,12 @@ async function applyJoinRoles(member) {
   if (!toAdd.length) return { assigned: 0 };
 
   const ok = await member.roles.add(toAdd, 'Zuko auto join role').then(() => true).catch(err => {
-    console.error(`[JoinRole] Failed adding role(s) to ${member.id}:`, err.message);
+    logError('JOINROLE', `Failed adding role(s) to ${member.id}`, err);
     return false;
   });
+  if (ok) {
+    logInfo('JOINROLE', `Assigned ${toAdd.length} join role(s) to ${member.user?.tag || member.id} in ${member.guild.name}`);
+  }
   return { assigned: ok ? toAdd.length : 0 };
 }
 

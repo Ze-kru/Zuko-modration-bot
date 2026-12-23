@@ -95,35 +95,67 @@ function actorFooter(executor, fallback = null) {
 function actionEmoji(cfg, action) {
   switch (action) {
     case 'ban':
-    case 'softban':    return getEmoji(cfg, 'modBan');
-    case 'kick':       return getEmoji(cfg, 'modExcl');
-    case 'mute':       return getEmoji(cfg, 'modCuffs');
-    case 'warn':       return getEmoji(cfg, 'modWarn');
+    case 'softban':
+    case 'hardban':
+    case 'massban':      return getEmoji(cfg, 'modBan');
+    case 'kick':
+    case 'masskick':     return getEmoji(cfg, 'modExcl');
+    case 'mute':
+    case 'jail':
+    case 'imute':
+    case 'rmute':        return getEmoji(cfg, 'modCuffs');
+    case 'warn':         return getEmoji(cfg, 'modWarn');
+    case 'strip':
+    case 'nuke':         return getEmoji(cfg, 'modHazard');
     case 'unban':
-    case 'unmute':     return getEmoji(cfg, 'check');
-    case 'temprole':   return getEmoji(cfg, 'pin');
-    case 'untemprole': return getEmoji(cfg, 'cross');
-    case 'lock':       return getEmoji(cfg, 'modLock');
-    case 'unlock':     return getEmoji(cfg, 'modUnlock');
-    case 'purge':      return getEmoji(cfg, 'modDelete');
-    default:           return getEmoji(cfg, 'modHammer');
+    case 'unhardban':
+    case 'unbanall':
+    case 'unmute':
+    case 'unjail':
+    case 'iunmute':
+    case 'runmute':      return getEmoji(cfg, 'check');
+    case 'temprole':
+    case 'forcenick':    return getEmoji(cfg, 'pin');
+    case 'untemprole':   return getEmoji(cfg, 'cross');
+    case 'lock':
+    case 'lockdown':     return getEmoji(cfg, 'modLock');
+    case 'unlock':
+    case 'lockdown_end': return getEmoji(cfg, 'modUnlock');
+    case 'purge':        return getEmoji(cfg, 'modDelete');
+    default:             return getEmoji(cfg, 'modHammer');
   }
 }
 
 function formatActionLabel(action) {
   const labels = {
-    ban:        'ban',
-    softban:    'softban',
-    unban:      'unban',
-    kick:       'kick',
-    mute:       'mute',
-    unmute:     'unmute',
-    warn:       'warn',
-    lock:       'channel locked',
-    unlock:     'channel unlocked',
-    purge:      'purge',
-    temprole:   'temp role',
-    untemprole: 'temp role removed',
+    ban:          'ban',
+    softban:      'softban',
+    hardban:      'hardban',
+    unhardban:    'hardban removed',
+    unban:        'unban',
+    unbanall:     'unban all',
+    massban:      'mass ban',
+    kick:         'kick',
+    masskick:     'mass kick',
+    mute:         'mute',
+    unmute:       'unmute',
+    jail:         'jail',
+    unjail:       'unjail',
+    imute:        'image mute',
+    iunmute:      'image unmute',
+    rmute:        'reaction mute',
+    runmute:      'reaction unmute',
+    strip:        'staff roles stripped',
+    forcenick:    'forced nickname',
+    warn:         'warn',
+    lock:         'channel locked',
+    unlock:       'channel unlocked',
+    lockdown:     'server lockdown started',
+    lockdown_end: 'server lockdown ended',
+    nuke:         'channel nuked',
+    purge:        'purge',
+    temprole:     'temp role',
+    untemprole:   'temp role removed',
   };
   return labels[action] || action;
 }
@@ -132,13 +164,22 @@ function buildActionCasePanel(cfg, c) {
   const icon = actionEmoji(cfg, c.action);
   const label = formatActionLabel(c.action);
   const who = c.target_tag || c.target_id;
-  const isChannelAction = c.action === 'lock' || c.action === 'unlock' || c.action === 'purge';
+  const isChannelAction = ['lock', 'unlock', 'purge', 'nuke'].includes(c.action);
+  const isServerAction  = ['lockdown', 'lockdown_end', 'massban', 'masskick', 'unbanall'].includes(c.action);
   const reasonText = c.reason || 'No reason provided.';
   const pin = getEmoji(cfg, 'pin');
   const scr = getEmoji(cfg, 'scroll');
   const st  = getEmoji(cfg, 'starOut');
 
-  const lines = isChannelAction
+  const lines = isServerAction
+    ? [
+        `${pin}   **scope**  ·  ${who}`,
+        `${st}   **moderator**  ·  <@${c.mod_id}>`,
+        '',
+        `${scr}   **reason**`,
+        `> *${reasonText}*`,
+      ]
+    : isChannelAction
     ? [
         `${pin}   **channel**  ·  <#${c.target_id}>`,
         `${st}   **moderator**  ·  <@${c.mod_id}>`,
@@ -178,7 +219,7 @@ async function logActionCase(guild, caseEntry) {
   const sent = await sendLogCard(guild, 'logs_actions_channel_id', buildActionCasePanel(cfg, caseEntry));
   if (sent) {
     DB.updateModCase(guild.id, caseEntry.case_num, {
-      log_channel_id: sent.channel.id,
+      log_channel_id: sent.channel?.id || sent.channelId || cfg?.logs_actions_channel_id || null,
       log_message_id: sent.id,
     });
   }

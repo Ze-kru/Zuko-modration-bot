@@ -20,16 +20,18 @@ const {
 } = require('./logging');
 
 const MAX_TIMEOUT_MS = 28 * 24 * 60 * 60 * 1000;
-const STAFF_ACTION_ORDER = ['mute', 'warn', 'cases', 'kick', 'ban', 'channel', 'purge', 'nick', 'temprole', 'appeals'];
+const STAFF_ACTION_ORDER = ['mute', 'warn', 'cases', 'jail', 'kick', 'ban', 'mass', 'channel', 'purge', 'nick', 'temprole', 'appeals'];
 const STAFF_ACTION_META = Object.freeze({
   mute:     { key: 'mute',     label: 'Mute & Unmute',          desc: '/mute, /unmute, -mute, -timeout',             defaultAllowed: true,  emojiKey: 'modCuffs' },
   warn:     { key: 'warn',     label: 'Warn & Warnings',        desc: '/warn, /warnings, /delwarn, /clearwarns',     defaultAllowed: true,  emojiKey: 'modWarn' },
   cases:    { key: 'cases',    label: 'Modlogs, Case & Reason', desc: '/modlogs, /case, /reason',                    defaultAllowed: true,  emojiKey: 'modInfo' },
+  jail:     { key: 'jail',     label: 'Jail, IMute & RMute',    desc: '/jail, /unjail, /imute, /rmute',              defaultAllowed: false, emojiKey: 'modLock' },
   kick:     { key: 'kick',     label: 'Kick Members',           desc: '/kick, -kick',                                defaultAllowed: false, emojiKey: 'modExcl' },
   ban:      { key: 'ban',      label: 'Ban, Softban & Unban',   desc: '/ban, /softban, /unban',                      defaultAllowed: false, emojiKey: 'modBan' },
+  mass:     { key: 'mass',     label: 'Mass Ban, Kick & Nuke',  desc: '/massban, /masskick, /lockdown, /nuke',       defaultAllowed: false, emojiKey: 'modHazard' },
   channel:  { key: 'channel',  label: 'Lock, Hide & Slowmode',  desc: '/lock, /unlock, /hide, /unhide, /slowmode',   defaultAllowed: false, emojiKey: 'modLock' },
-  purge:    { key: 'purge',    label: 'Purge Messages',         desc: '/purge, -purge',                              defaultAllowed: false, emojiKey: 'modDelete' },
-  nick:     { key: 'nick',     label: 'Manage Nicknames',       desc: '/nick, -nick',                                defaultAllowed: false, emojiKey: 'pin' },
+  purge:    { key: 'purge',    label: 'Purge Messages',         desc: '/purge, -purge, -purgebots, -purgelinks',     defaultAllowed: false, emojiKey: 'modDelete' },
+  nick:     { key: 'nick',     label: 'Nick & ForceNick',       desc: '/nick, /forcenick, -nick, -forcenick',        defaultAllowed: false, emojiKey: 'pin' },
   temprole: { key: 'temprole', label: 'Temporary Roles',        desc: '/temprole, -temprole',                        defaultAllowed: false, emojiKey: 'sparkle' },
   appeals:  { key: 'appeals',  label: 'Review Appeals',         desc: '/appeal toggle/accept/deny & appeal buttons', defaultAllowed: false, emojiKey: 'modMail' },
 });
@@ -307,10 +309,34 @@ async function sendPunishmentDm(guild, caseEntry) {
   const user = await guild.client.users.fetch(caseEntry.target_id).catch(() => null);
   if (!user) return false;
 
-  const actionNames = { ban: 'banned', mute: 'muted', warn: 'warned', kick: 'kicked', softban: 'softbanned' };
+  const actionNames = {
+    ban: 'banned',
+    hardban: 'hardbanned',
+    mute: 'muted',
+    jail: 'jailed',
+    unjail: 'unjailed',
+    imute: 'image-muted',
+    iunmute: 'image-unmuted',
+    rmute: 'reaction-muted',
+    runmute: 'reaction-unmuted',
+    strip: 'stripped of dangerous roles',
+    forcenick: 'nickname-locked',
+    warn: 'warned',
+    kick: 'kicked',
+    softban: 'softbanned',
+  };
   const label = actionNames[caseEntry.action] || caseEntry.action;
   const reasonText = caseEntry.reason || 'No reason provided.';
-  const icon = getEmoji(cfg, caseEntry.action === 'warn' ? 'modWarn' : caseEntry.action === 'mute' ? 'modCuffs' : 'modBan');
+  const icon = getEmoji(
+    cfg,
+    caseEntry.action === 'warn'
+      ? 'modWarn'
+      : ['mute', 'jail', 'imute', 'rmute'].includes(caseEntry.action)
+        ? 'modCuffs'
+        : ['unjail', 'iunmute', 'runmute'].includes(caseEntry.action)
+          ? 'check'
+          : 'modBan'
+  );
   const scr = getEmoji(cfg, 'scroll');
 
   const lines = [
@@ -445,6 +471,9 @@ async function executeBan(guild, modMember, {
 
 async function executeUnban(guild, modMember, { userId, reason = 'No reason provided.' }) {
   const cfg = DB.getConfig(guild.id);
+  if (Array.isArray(cfg?.mod_hardban_ids) && cfg.mod_hardban_ids.includes(String(userId))) {
+    return { ok: false, error: `<@${userId}> is **hardbanned** — an Admin must lift it via \`/hardban remove\`.` };
+  }
   const banInfo = await guild.bans.fetch(userId).catch(() => null);
   if (!banInfo) return { ok: false, error: `user \`${userId}\` is not currently banned.` };
 
@@ -673,6 +702,7 @@ async function executeWarn(guild, modMember, { targetMember, reason, proofUrl = 
   const activeWarns = DB.getActiveWarningsForUser(guild.id, targetMember.id).length;
   const dmSent = await sendPunishmentDm(guild, entry);
   await logActionCase(guild, entry);
+  const escalationNote = await require('./modPremium').handleWarnEscalation(guild, modMember, targetMember, activeWarns).catch(() => null);
 
   const icon = getEmoji(cfg, 'modWarn');
   const pin  = getEmoji(cfg, 'pin');
@@ -682,13 +712,15 @@ async function executeWarn(guild, modMember, { targetMember, reason, proofUrl = 
   return {
     ok: true,
     caseEntry: entry,
+    escalationNote,
     panel: v2ModPanel({
       title: `${icon}   **case #${entry.case_num}  ·  member warned**`,
       subtitle: `moderator  ·  ${modMember.user.tag}`,
       body:
         `${pin}   **target**  ·  <@${targetMember.id}>  *(\`${targetMember.user.tag}\`)*\n` +
-        `${st}   **active warnings**  ·  **${activeWarns}**\n\n` +
-        `${scr}   **reason**\n> *${entry.reason}*`,
+        `${st}   **active warnings**  ·  **${activeWarns}**` +
+        (escalationNote ? `\n${getEmoji(cfg, 'modHammer')}   **escalation**  ·  ${escalationNote}` : '') +
+        `\n\n${scr}   **reason**\n> *${entry.reason}*`,
       footer: `appealable · ${entry.appealable ? 'yes' : 'no'}   ·   dm · ${dmSent ? 'sent' : 'closed / failed'}`,
       accentColor: getEmbedColor(cfg),
     }),
@@ -760,7 +792,9 @@ async function executeChannelVisibility(guild, modMember, channel, hide = true, 
   });
 }
 
-async function executePurge(guild, modMember, channel, amount, { user = null, botsOnly = false, contains = null } = {}) {
+async function executePurge(guild, modMember, channel, amount, {
+  user = null, botsOnly = false, contains = null, hasFilter = null,
+} = {}) {
   const cfg = DB.getConfig(guild.id);
   const clamped = Math.max(1, Math.min(100, Number(amount) || 10));
   const fetched = await channel.messages.fetch({ limit: Math.min(100, clamped + 1) }).catch(() => null);
@@ -774,19 +808,47 @@ async function executePurge(guild, modMember, channel, amount, { user = null, bo
     const q = contains.toLowerCase();
     candidates = candidates.filter(m => (m.content || '').toLowerCase().includes(q));
   }
+  if (hasFilter === 'links') {
+    candidates = candidates.filter(m => /https?:\/\/\S+/i.test(m.content || ''));
+  } else if (hasFilter === 'images') {
+    candidates = candidates.filter(m => m.attachments?.size > 0 || m.embeds?.some(e => e.image || e.thumbnail));
+  } else if (hasFilter === 'embeds') {
+    candidates = candidates.filter(m => (m.embeds?.length || 0) > 0);
+  } else if (hasFilter === 'mentions') {
+    candidates = candidates.filter(m => m.mentions?.users?.size > 0 || m.mentions?.roles?.size > 0 || m.mentions?.everyone);
+  }
   candidates = candidates.slice(0, clamped);
   if (!candidates.length) return { ok: false, error: 'no matching messages under 14 days old found to delete.' };
 
   const deleted = await channel.bulkDelete(candidates, true).catch(() => null);
   if (!deleted) return { ok: false, error: 'failed to delete messages (check Manage Messages permission).' };
 
+  const filterNote = [
+    user ? `user=${user.tag || user.id}` : null,
+    botsOnly ? 'bots' : null,
+    hasFilter ? `has=${hasFilter}` : null,
+    contains ? `match="${contains.slice(0, 30)}"` : null,
+  ].filter(Boolean).join(', ');
+
+  const purgeCase = DB.addModCase({
+    guildId: guild.id,
+    action: 'purge',
+    targetId: channel.id,
+    targetTag: `#${channel.name}`,
+    modId: modMember.id,
+    modTag: modMember.user.tag,
+    reason: `Purged ${deleted.size} message(s)${filterNote ? ` (${filterNote})` : ''}`,
+    active: false,
+  });
+  await logActionCase(guild, purgeCase);
+
   return {
     ok: true,
     count: deleted.size,
     panel: v2ModPanel({
       title: `${getEmoji(cfg, 'modDelete')}   **purged ${deleted.size} message(s)**`,
-      body: `**channel**  ·  <#${channel.id}>${user ? `\n**filtered user**  ·  <@${user.id}>` : ''}`,
-      footer: `by ${modMember.user.tag}`,
+      body: `**channel**  ·  <#${channel.id}>${user ? `\n**filtered user**  ·  <@${user.id}>` : ''}${hasFilter ? `\n**filter**  ·  \`${hasFilter}\`` : ''}`,
+      footer: `case #${purgeCase.case_num}  ·  by ${modMember.user.tag}`,
       accentColor: getEmbedColor(cfg),
     }),
   };
@@ -1145,6 +1207,36 @@ async function reconcileAllModTimers(client) {
       });
       await logActionCase(guild, entry);
       DB.deleteModTimer(guild.id, timer.user_id, 'temprole', timer.role_id);
+    } else if (timer.kind === 'jail') {
+      const m = await guild.members.fetch(timer.user_id).catch(() => null);
+      const botMember = guild.members.me || await guild.members.fetchMe().catch(() => null);
+      if (m && botMember) {
+        await require('./modPremium').executeUnjail(guild, botMember, {
+          targetMember: m,
+          reason: `Auto unjail — duration elapsed (Case #${timer.case_num})`,
+        }).catch(() => {});
+      } else {
+        DB.deleteJailedMember(guild.id, timer.user_id);
+        DB.deleteModTimer(guild.id, timer.user_id, 'jail');
+      }
+    } else if (timer.kind === 'imute' || timer.kind === 'rmute') {
+      const m = await guild.members.fetch(timer.user_id).catch(() => null);
+      if (m && timer.role_id && m.roles.cache.has(timer.role_id)) {
+        await m.roles.remove(timer.role_id, `Auto unmute (${timer.kind}) — duration elapsed`).catch(() => {});
+      }
+      const entry = DB.addModCase({
+        guildId: guild.id,
+        action: timer.kind === 'imute' ? 'iunmute' : 'runmute',
+        targetId: timer.user_id,
+        targetTag: m?.user?.tag || timer.user_id,
+        modId: client.user.id,
+        modTag: client.user.tag,
+        roleId: timer.role_id || null,
+        reason: `Auto ${timer.kind === 'imute' ? 'image unmute' : 'reaction unmute'} — duration elapsed${timer.case_num ? ` (Case #${timer.case_num})` : ''}`,
+        active: false,
+      });
+      await logActionCase(guild, entry);
+      DB.deleteModTimer(guild.id, timer.user_id, timer.kind);
     }
   }
 }
@@ -1153,7 +1245,11 @@ async function enforceActiveMuteOnJoin(member) {
   if (!member?.guild) return;
   const now = Date.now();
   const active = DB.getAllModTimers().filter(t =>
-    t.guild_id === member.guild.id && t.user_id === member.id && (t.kind === 'mute' || t.kind === 'temprole') && t.expires_at > now && t.role_id
+    t.guild_id === member.guild.id
+    && t.user_id === member.id
+    && ['mute', 'temprole', 'imute', 'rmute'].includes(t.kind)
+    && t.expires_at > now
+    && t.role_id
   );
   for (const t of active) {
     await member.roles.add(t.role_id, `Re-applied active ${t.kind} on rejoin`).catch(() => {});
@@ -1406,9 +1502,13 @@ function parseUserMentionToken(raw) {
 
 const MOD_PREFIX_COMMANDS = new Set([
   'ban', 'unban', 'softban', 'kick', 'mute', 'timeout', 'unmute',
+  'massban', 'masskick', 'hardban', 'unhardban', 'unbanall',
+  'jail', 'unjail', 'strip', 'nuke', 'lockdown', 'forcenick',
+  'imute', 'iunmute', 'rmute', 'runmute',
   'warn', 'warns', 'warnings', 'delwarn', 'clearwarns',
-  'modlogs', 'case', 'reason', 'lock', 'unlock', 'hide', 'unhide', 'slowmode', 'purge', 'nick',
-  'temprole', 'tr',
+  'modlogs', 'case', 'reason', 'lock', 'unlock', 'hide', 'unhide', 'slowmode',
+  'purge', 'purgebots', 'purgelinks', 'purgeimages', 'purgeuser',
+  'nick', 'temprole', 'tr',
 ]);
 
 async function handleModPrefixCommand(client, message, command, args, cfg) {
@@ -1416,24 +1516,36 @@ async function handleModPrefixCommand(client, message, command, args, cfg) {
 
   const permMap = {
     ban: P.BanMembers, unban: P.BanMembers, softban: P.BanMembers,
-    kick: P.KickMembers, mute: P.ModerateMembers, timeout: P.ModerateMembers,
-    unmute: P.ModerateMembers, warn: P.ModerateMembers, lock: P.ManageChannels,
-    unlock: P.ManageChannels, hide: P.ManageChannels, unhide: P.ManageChannels,
-    slowmode: P.ManageChannels, purge: P.ManageMessages, nick: P.ManageNicknames,
+    massban: P.BanMembers, hardban: P.Administrator, unhardban: P.Administrator, unbanall: P.Administrator,
+    kick: P.KickMembers, masskick: P.KickMembers,
+    mute: P.ModerateMembers, timeout: P.ModerateMembers, unmute: P.ModerateMembers,
+    jail: P.ModerateMembers, unjail: P.ModerateMembers, imute: P.ModerateMembers, iunmute: P.ModerateMembers, rmute: P.ModerateMembers, runmute: P.ModerateMembers,
+    strip: P.Administrator, nuke: P.ManageChannels, lockdown: P.ManageChannels,
+    warn: P.ModerateMembers, lock: P.ManageChannels, unlock: P.ManageChannels,
+    hide: P.ManageChannels, unhide: P.ManageChannels, slowmode: P.ManageChannels,
+    purge: P.ManageMessages, purgebots: P.ManageMessages, purgelinks: P.ManageMessages, purgeimages: P.ManageMessages, purgeuser: P.ManageMessages,
+    nick: P.ManageNicknames, forcenick: P.ManageNicknames,
     temprole: P.ManageRoles, tr: P.ManageRoles,
   };
   const actionKeyMap = {
     ban: 'ban', unban: 'ban', softban: 'ban',
+    massban: 'mass', masskick: 'mass', nuke: 'mass', lockdown: 'mass',
     kick: 'kick',
     mute: 'mute', timeout: 'mute', unmute: 'mute',
+    jail: 'jail', unjail: 'jail', imute: 'jail', iunmute: 'jail', rmute: 'jail', runmute: 'jail',
     warn: 'warn', warns: 'warn', warnings: 'warn', delwarn: 'warn', clearwarns: 'warn',
     modlogs: 'cases', case: 'cases', reason: 'cases',
     lock: 'channel', unlock: 'channel', hide: 'channel', unhide: 'channel', slowmode: 'channel',
-    purge: 'purge',
-    nick: 'nick',
+    purge: 'purge', purgebots: 'purge', purgelinks: 'purge', purgeimages: 'purge', purgeuser: 'purge',
+    nick: 'nick', forcenick: 'nick',
     temprole: 'temprole', tr: 'temprole',
   };
-  if (!isModAuthorized(message.member, cfg, permMap[command] || P.ModerateMembers, actionKeyMap[command])) {
+  if (['hardban', 'unhardban', 'unbanall', 'strip'].includes(command)) {
+    if (!isModAdmin(message.member, cfg)) {
+      await replyNoModPerms(message, cfg);
+      return true;
+    }
+  } else if (!isModAuthorized(message.member, cfg, permMap[command] || P.ModerateMembers, actionKeyMap[command])) {
     await replyNoModPerms(message, cfg);
     return true;
   }
@@ -1714,16 +1826,176 @@ async function handleModPrefixCommand(client, message, command, args, cfg) {
     return true;
   }
 
-  if (command === 'purge') {
-    const count = parseInt(args[0], 10);
-    if (!Number.isInteger(count) || count < 1 || count > 100) {
-      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}purge <1-100> [@user]\``));
+  if (command === 'massban' || command === 'masskick') {
+    const prem = require('./modPremium');
+    const tokens = [];
+    let deleteSeconds = 0;
+    const reasonParts = [];
+    for (const tok of args) {
+      if (!reasonParts.length && parseUserMentionToken(tok)) {
+        tokens.push(tok);
+        continue;
+      }
+      if (command === 'massban' && !reasonParts.length && /^(?:all|del:all|delete:all)$/i.test(tok)) {
+        deleteSeconds = -1;
+        continue;
+      }
+      reasonParts.push(tok);
+    }
+    if (!tokens.length) {
+      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}${command} @user1 @user2 [reason]\``));
       return true;
     }
-    const filterId = parseMentionOrId(args[1]);
+    const reasonStr = reasonParts.join(' ') || (command === 'massban' ? 'Mass ban' : 'Mass kick');
+    const res = command === 'massban'
+      ? await prem.executeMassBan(message.guild, modMember, { rawTargets: tokens.join(' '), deleteSeconds, reason: reasonStr })
+      : await prem.executeMassKick(message.guild, modMember, { rawTargets: tokens.join(' '), reason: reasonStr });
+    await replyV2(message, res.ok ? res.panel : v2Notice(`${cross}   ${res.error}`), { allowedMentions: { parse: [] } });
+    return true;
+  }
+
+  if (command === 'hardban' || command === 'unhardban') {
+    const prem = require('./modPremium');
+    const id = parseMentionOrId(args[0]);
+    if (!id) {
+      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}${command} @user_or_id [reason]\``));
+      return true;
+    }
+    const reasonStr = args.slice(1).join(' ') || 'No reason provided.';
+    if (command === 'hardban') {
+      const targetUser = await client.users.fetch(id).catch(() => null);
+      if (!targetUser) { await replyV2(message, v2Notice(`${cross}   user not found.`)); return true; }
+      const res = await prem.executeHardban(message.guild, modMember, { targetUser, reason: reasonStr });
+      await replyV2(message, res.ok ? res.panel : v2Notice(`${cross}   ${res.error}`), { allowedMentions: { parse: [] } });
+      return true;
+    }
+    const res = await prem.executeUnhardban(message.guild, modMember, { userId: id, reason: reasonStr });
+    await replyV2(message, res.ok ? res.panel : v2Notice(`${cross}   ${res.error}`), { allowedMentions: { parse: [] } });
+    return true;
+  }
+
+  if (command === 'unbanall') {
+    const prem = require('./modPremium');
+    const panel = prem.buildConfirmActionPanel(message.guild, cfg, {
+      kind: 'unbanall',
+      userId: modMember.id,
+      detail: 'click **confirm** to unban all regular banned members (hardbanned users stay banned).',
+    });
+    await replyV2(message, panel, { allowedMentions: { parse: [] } });
+    return true;
+  }
+
+  if (command === 'jail' || command === 'unjail') {
+    const prem = require('./modPremium');
+    const targetMember = await fetchTargetMember(args[0]);
+    if (!targetMember) {
+      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}${command} @user ${command === 'jail' ? '[duration] ' : ''}[reason]\``));
+      return true;
+    }
+    if (await isTargetImmune(message.guild, targetMember, cfg)) { await replyImmuneBlocked(message, cfg); return true; }
+    if (command === 'jail') {
+      let durationMs = parseDuration(args[1]);
+      const reasonStr = (durationMs ? args.slice(2) : args.slice(1)).join(' ') || 'No reason provided.';
+      const res = await prem.executeJail(message.guild, modMember, { targetMember, durationMs, reason: reasonStr });
+      await replyV2(message, res.ok ? res.panel : v2Notice(`${cross}   ${res.error}`), { allowedMentions: { parse: [] } });
+      return true;
+    }
+    const res = await prem.executeUnjail(message.guild, modMember, { targetMember, reason: args.slice(1).join(' ') || 'Unjailed by moderator' });
+    await replyV2(message, res.ok ? res.panel : v2Notice(`${cross}   ${res.error}`), { allowedMentions: { parse: [] } });
+    return true;
+  }
+
+  if (command === 'strip') {
+    const prem = require('./modPremium');
+    const targetMember = await fetchTargetMember(args[0]);
+    if (!targetMember) {
+      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}strip @user [reason]\``));
+      return true;
+    }
+    if (await isTargetImmune(message.guild, targetMember, cfg)) { await replyImmuneBlocked(message, cfg); return true; }
+    const res = await prem.executeStrip(message.guild, modMember, { targetMember, reason: args.slice(1).join(' ') || 'Staff roles stripped' });
+    await replyV2(message, res.ok ? res.panel : v2Notice(`${cross}   ${res.error}`), { allowedMentions: { parse: [] } });
+    return true;
+  }
+
+  if (command === 'nuke') {
+    const prem = require('./modPremium');
+    const panel = prem.buildConfirmActionPanel(message.guild, cfg, {
+      kind: 'nuke',
+      userId: modMember.id,
+      channelId: message.channel.id,
+      detail: `this will **clone and delete** <#${message.channel.id}> to wipe all message history.`,
+    });
+    await replyV2(message, panel, { allowedMentions: { parse: [] } });
+    return true;
+  }
+
+  if (command === 'lockdown') {
+    const prem = require('./modPremium');
+    const first = (args[0] || '').toLowerCase();
+    const isEnd = ['end', 'off', 'stop', 'unlock'].includes(first);
+    const reasonStr = (isEnd || first === 'start' ? args.slice(1) : args).join(' ').trim() || null;
+    const res = await prem.executeLockdown(message.guild, modMember, !isEnd, reasonStr);
+    await replyV2(message, res.ok ? res.panel : v2Notice(`${cross}   ${res.error}`), { allowedMentions: { parse: [] } });
+    return true;
+  }
+
+  if (command === 'forcenick') {
+    const prem = require('./modPremium');
+    const targetMember = await fetchTargetMember(args[0]);
+    if (!targetMember || !args[1]) {
+      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}forcenick @user <nickname|off>\``));
+      return true;
+    }
+    if (await isTargetImmune(message.guild, targetMember, cfg)) { await replyImmuneBlocked(message, cfg); return true; }
+    const res = await prem.executeForceNick(message.guild, modMember, { targetMember, nickname: args.slice(1).join(' ') });
+    await replyV2(message, res.ok ? res.panel : v2Notice(`${cross}   ${res.error}`), { allowedMentions: { parse: [] } });
+    return true;
+  }
+
+  if (['imute', 'iunmute', 'rmute', 'runmute'].includes(command)) {
+    const prem = require('./modPremium');
+    const targetMember = await fetchTargetMember(args[0]);
+    if (!targetMember) {
+      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}${command} @user ${command.endsWith('unmute') ? '[reason]' : '[duration] [reason]'}\``));
+      return true;
+    }
+    if (await isTargetImmune(message.guild, targetMember, cfg)) { await replyImmuneBlocked(message, cfg); return true; }
+    const restrict = command === 'imute' || command === 'rmute';
+    const kind = command.startsWith('i') ? 'imute' : 'rmute';
+    const durMs = restrict ? parseDuration(args[1]) : null;
+    const reasonStr = (durMs ? args.slice(2) : args.slice(1)).join(' ') || 'No reason provided.';
+    const res = await prem.executeMediaRestrict(message.guild, modMember, { targetMember, kind, restrict, durationMs: durMs, reason: reasonStr });
+    await replyV2(message, res.ok ? res.panel : v2Notice(`${cross}   ${res.error}`), { allowedMentions: { parse: [] } });
+    return true;
+  }
+
+  if (['purge', 'purgebots', 'purgelinks', 'purgeimages', 'purgeuser'].includes(command)) {
+    if (command === 'purgeuser') {
+      const targetId = parseMentionOrId(args[0]);
+      const count = parseInt(args[1] || '50', 10);
+      if (!targetId || !Number.isInteger(count) || count < 1 || count > 100) {
+        await replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}purgeuser @user [1-100]\``));
+        return true;
+      }
+      const filterUser = await client.users.fetch(targetId).catch(() => null);
+      await message.delete().catch(() => {});
+      const res = await executePurge(message.guild, modMember, message.channel, count, { user: filterUser });
+      const sent = await sendV2(message.channel, res.ok ? res.panel : v2Notice(`${cross}   ${res.error}`));
+      if (sent && res.ok) setTimeout(() => sent.delete().catch(() => {}), 5000);
+      return true;
+    }
+    const count = parseInt(args[0], 10);
+    if (!Number.isInteger(count) || count < 1 || count > 100) {
+      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}${command} <1-100>${command === 'purge' ? ' [@user]' : ''}\``));
+      return true;
+    }
+    const filterId = command === 'purge' ? parseMentionOrId(args[1]) : null;
     const filterUser = filterId ? await client.users.fetch(filterId).catch(() => null) : null;
+    const botsOnly = command === 'purgebots';
+    const hasFilter = command === 'purgelinks' ? 'links' : (command === 'purgeimages' ? 'images' : null);
     await message.delete().catch(() => {});
-    const res = await executePurge(message.guild, modMember, message.channel, count, { user: filterUser });
+    const res = await executePurge(message.guild, modMember, message.channel, count, { user: filterUser, botsOnly, hasFilter });
     const sent = await sendV2(message.channel, res.ok ? res.panel : v2Notice(`${cross}   ${res.error}`));
     if (sent && res.ok) setTimeout(() => sent.delete().catch(() => {}), 5000);
     return true;

@@ -4,7 +4,7 @@ const {
   SlashCommandBuilder, ChannelType, PermissionFlagsBits: P,
 } = require('discord.js');
 const DB = require('../../db');
-const { parseDuration, getEmoji, getEmbedColor, isOwnerOrAdmin } = require('../utils');
+const { parseDuration, fmtDuration, getEmoji, getEmbedColor, isOwnerOrAdmin } = require('../utils');
 const { v2ModPanel, v2Notice, replyV2 } = require('../v2');
 const { sendConfigView } = require('../configView');
 const {
@@ -17,6 +17,7 @@ const {
   resolveAppealDecision, sendPunishmentDm, sendModLogsCard,
 } = require('../features/moderation');
 const { buildActionCasePanel, editActionLogCase } = require('../features/logging');
+const prem = require('../features/modPremium');
 
 const TEXT_CH = [ChannelType.GuildText, ChannelType.GuildAnnouncement];
 
@@ -92,6 +93,48 @@ function attachModAndLogSetupGroups(setupBuilder) {
       .addSubcommand(s => s
         .setName('view')
         .setDescription('View mod & logs config')
+      )
+      .addSubcommand(s => s
+        .setName('jail-role')
+        .setDescription('Set or clear the Jail role')
+        .addRoleOption(o => o.setName('role').setDescription('Jail role'))
+        .addBooleanOption(o => o.setName('clear').setDescription('Clear'))
+      )
+      .addSubcommand(s => s
+        .setName('jail-channel')
+        .setDescription('Set or clear the #jail channel')
+        .addChannelOption(o => o.setName('channel').setDescription('Jail channel').addChannelTypes(...TEXT_CH))
+        .addBooleanOption(o => o.setName('clear').setDescription('Clear'))
+      )
+      .addSubcommand(s => s
+        .setName('imute-role')
+        .setDescription('Set or clear the Image Mute role')
+        .addRoleOption(o => o.setName('role').setDescription('Role'))
+        .addBooleanOption(o => o.setName('clear').setDescription('Clear'))
+      )
+      .addSubcommand(s => s
+        .setName('rmute-role')
+        .setDescription('Set or clear the Reaction Mute role')
+        .addRoleOption(o => o.setName('role').setDescription('Role'))
+        .addBooleanOption(o => o.setName('clear').setDescription('Clear'))
+      )
+      .addSubcommand(s => s
+        .setName('warn-action')
+        .setDescription('Auto-punish when a user reaches N active warnings')
+        .addStringOption(o => o.setName('action').setDescription('Action').setRequired(true).addChoices(
+          { name: 'Set / Add Rule', value: 'set' },
+          { name: 'Remove Rule', value: 'remove' },
+          { name: 'List Rules', value: 'list' },
+          { name: 'Clear All Rules', value: 'clear' },
+        ))
+        .addIntegerOption(o => o.setName('warns').setDescription('Active warning count trigger (1-25)').setMinValue(1).setMaxValue(25))
+        .addStringOption(o => o.setName('punishment').setDescription('Automatic punishment').addChoices(
+          { name: 'Mute', value: 'mute' },
+          { name: 'Jail', value: 'jail' },
+          { name: 'Kick', value: 'kick' },
+          { name: 'Ban', value: 'ban' },
+        ))
+        .addStringOption(o => o.setName('duration').setDescription('Optional duration for mute/jail/ban (e.g. 1h, 1d)'))
       )
     )
     .addSubcommandGroup(g => g
@@ -242,6 +285,56 @@ async function handleSetupModAndLogsSlash(interaction, group, sub) {
     if (sub === 'view') {
       return sendConfigView(interaction, interaction.user.id, gid, 'moderation');
     }
+    if (sub === 'jail-channel') {
+      const clear = interaction.options.getBoolean('clear');
+      const ch = interaction.options.getChannel('channel');
+      if (clear) {
+        DB.setConfigField(gid, 'mod_jail_channel_id', undefined);
+        return replyV2(interaction, v2Notice(`${check}   cleared the jail channel.`));
+      }
+      if (!ch) return replyV2(interaction, v2Notice(`${cross}   pick a \`channel\` or pass \`clear: True\`.`), { ephemeral: true });
+      DB.setConfigField(gid, 'mod_jail_channel_id', ch.id);
+      return replyV2(interaction, v2Notice(`${check}   jail channel set to <#${ch.id}>.`));
+    }
+    if (sub === 'warn-action') {
+      const action = interaction.options.getString('action', true);
+      const count = interaction.options.getInteger('warns');
+      const punishment = interaction.options.getString('punishment');
+      const durStr = interaction.options.getString('duration');
+      const current = Array.isArray(cfg?.mod_warn_thresholds) ? [...cfg.mod_warn_thresholds] : [];
+
+      if (action === 'list') {
+        const lines = current.length
+          ? current.sort((a, b) => a.count - b.count).map(r =>
+              `· **${r.count} warn(s)**  →  **${r.action}**${r.duration_ms ? ` *(${fmtDuration(r.duration_ms)})*` : ''}`
+            ).join('\n')
+          : '*no warn escalation rules configured.*';
+        return replyV2(interaction, v2ModPanel({
+          title: `${warn}   **warn auto-punishment thresholds**`,
+          body: lines,
+          accentColor: getEmbedColor(cfg),
+        }), { ephemeral: true });
+      }
+      if (action === 'clear') {
+        DB.setConfigField(gid, 'mod_warn_thresholds', []);
+        return replyV2(interaction, v2Notice(`${check}   cleared all warn threshold rules.`));
+      }
+      if (!count) return replyV2(interaction, v2Notice(`${cross}   provide \`warns\` count (1–25).`), { ephemeral: true });
+      if (action === 'remove') {
+        const next = current.filter(r => r.count !== count);
+        DB.setConfigField(gid, 'mod_warn_thresholds', next);
+        return replyV2(interaction, v2Notice(`${check}   removed warn threshold for **${count} warn(s)**.`));
+      }
+      if (!punishment) return replyV2(interaction, v2Notice(`${cross}   select a \`punishment\` (mute/jail/kick/ban).`), { ephemeral: true });
+      const durationMs = durStr ? parseDuration(durStr) : (punishment === 'mute' ? 3600_000 : null);
+      if (durStr && !durationMs) return replyV2(interaction, v2Notice(`${cross}   invalid \`duration\` (e.g. \`1h\`, \`1d\`).`), { ephemeral: true });
+
+      const next = [...current.filter(r => r.count !== count), { count, action: punishment, ...(durationMs ? { duration_ms: durationMs } : {}) }];
+      DB.setConfigField(gid, 'mod_warn_thresholds', next);
+      return replyV2(interaction, v2Notice(
+        `${check}   at **${count} active warn(s)** → auto **${punishment}**${durationMs ? ` for **${fmtDuration(durationMs)}**` : ''}.`
+      ));
+    }
     if (sub === 'appeal-defaults') {
       const action = interaction.options.getString('action', true);
       const enabled = interaction.options.getBoolean('enabled', true);
@@ -299,6 +392,9 @@ async function handleSetupModAndLogsSlash(interaction, group, sub) {
       'mod-role':   ['mod_role_id', 'moderator role'],
       'admin-role': ['mod_admin_role_id', 'mod admin role'],
       'mute-role':  ['mod_mute_role_id', 'mute role'],
+      'jail-role':  ['mod_jail_role_id', 'jail role'],
+      'imute-role': ['mod_imute_role_id', 'image mute role'],
+      'rmute-role': ['mod_rmute_role_id', 'reaction mute role'],
     };
     const [field, label] = roleMap[sub];
     const clear = interaction.options.getBoolean('clear');
@@ -518,7 +614,13 @@ function buildModSlashCommands() {
     .addIntegerOption(o => o.setName('amount').setDescription('Number of messages (1–100)').setRequired(true).setMinValue(1).setMaxValue(100))
     .addUserOption(o => o.setName('user').setDescription('Only delete messages from this user'))
     .addBooleanOption(o => o.setName('bots_only').setDescription('Only delete bot messages'))
-    .addStringOption(o => o.setName('contains').setDescription('Only delete messages containing this text'));
+    .addStringOption(o => o.setName('contains').setDescription('Only delete messages containing this text'))
+    .addStringOption(o => o.setName('has').setDescription('Filter messages containing specific content').addChoices(
+      { name: 'Links / URLs', value: 'links' },
+      { name: 'Images / Attachments', value: 'images' },
+      { name: 'Embeds', value: 'embeds' },
+      { name: 'Mentions', value: 'mentions' },
+    ));
 
   const nick = new SlashCommandBuilder()
     .setName('nick')
@@ -553,8 +655,113 @@ function buildModSlashCommands() {
       .addRoleOption(o => o.setName('role').setDescription('Filter by role'))
     );
 
+  const massban = new SlashCommandBuilder()
+    .setName('massban')
+    .setDescription('Ban multiple users at once by mentions or user IDs (up to 50)')
+    .addStringOption(o => o.setName('users').setDescription('Space/comma-separated @mentions or user IDs').setRequired(true))
+    .addStringOption(o => o.setName('reason').setDescription('Reason for mass ban'))
+    .addIntegerOption(o => o.setName('delete_messages').setDescription('Delete messages range').addChoices(...BAN_DELETE_CHOICES))
+    .addBooleanOption(o => o.setName('dm_users').setDescription('Attempt to DM each user before banning (default True)'));
+
+  const masskick = new SlashCommandBuilder()
+    .setName('masskick')
+    .setDescription('Kick multiple members at once by mentions or user IDs (up to 50)')
+    .addStringOption(o => o.setName('users').setDescription('Space/comma-separated @mentions or user IDs').setRequired(true))
+    .addStringOption(o => o.setName('reason').setDescription('Reason for mass kick'))
+    .addBooleanOption(o => o.setName('dm_users').setDescription('Attempt to DM each member before kicking (default True)'));
+
+  const hardban = new SlashCommandBuilder()
+    .setName('hardban')
+    .setDescription('Manage Admin-locked permanent hardbans (regular mods cannot unban)')
+    .addSubcommand(s => s
+      .setName('add')
+      .setDescription('Hardban a user permanently')
+      .addUserOption(o => o.setName('user').setDescription('User or user ID to hardban').setRequired(true))
+      .addStringOption(o => o.setName('reason').setDescription('Reason'))
+    )
+    .addSubcommand(s => s
+      .setName('remove')
+      .setDescription('Lift a hardban and unban the user')
+      .addStringOption(o => o.setName('user_id').setDescription('Hardbanned user ID').setRequired(true))
+      .addStringOption(o => o.setName('reason').setDescription('Reason'))
+    )
+    .addSubcommand(s => s.setName('list').setDescription('List all hardbanned user IDs'));
+
+  const unbanall = new SlashCommandBuilder()
+    .setName('unbanall')
+    .setDescription('Unban all regular banned users in the server (Admin+, skips hardbans)');
+
+  const jail = new SlashCommandBuilder()
+    .setName('jail')
+    .setDescription('Jail a member (backs up roles, restricts to #jail, optional duration)')
+    .addUserOption(o => o.setName('user').setDescription('Member to jail').setRequired(true))
+    .addStringOption(o => o.setName('duration').setDescription('Optional duration (e.g. 30m, 1h, 1d)'))
+    .addStringOption(o => o.setName('reason').setDescription('Reason for jail'))
+    .addBooleanOption(o => o.setName('appeal').setDescription('Allow user to appeal via DM button?'));
+
+  const unjail = new SlashCommandBuilder()
+    .setName('unjail')
+    .setDescription('Release a jailed member and restore their backed-up roles')
+    .addUserOption(o => o.setName('user').setDescription('Jailed member').setRequired(true))
+    .addStringOption(o => o.setName('reason').setDescription('Reason for release'));
+
+  const strip = new SlashCommandBuilder()
+    .setName('strip')
+    .setDescription('Strip all dangerous/staff roles from a member (Admin+)')
+    .addUserOption(o => o.setName('user').setDescription('Member to strip').setRequired(true))
+    .addStringOption(o => o.setName('reason').setDescription('Reason for stripping roles'));
+
+  const nuke = new SlashCommandBuilder()
+    .setName('nuke')
+    .setDescription('Clone and delete a channel to wipe all history (with confirmation)')
+    .addChannelOption(o => o.setName('channel').setDescription('Channel to nuke (defaults to current)').addChannelTypes(...TEXT_CH));
+
+  const lockdown = new SlashCommandBuilder()
+    .setName('lockdown')
+    .setDescription('Lock or unlock all public text channels server-wide')
+    .addStringOption(o => o.setName('action').setDescription('Start or end lockdown').setRequired(true).addChoices(
+      { name: 'Start Lockdown', value: 'start' },
+      { name: 'End Lockdown', value: 'end' },
+    ))
+    .addStringOption(o => o.setName('reason').setDescription('Optional reason'));
+
+  const forcenick = new SlashCommandBuilder()
+    .setName('forcenick')
+    .setDescription('Lock a member\'s nickname so they cannot change it (or pass "off" to clear)')
+    .addUserOption(o => o.setName('user').setDescription('Target member').setRequired(true))
+    .addStringOption(o => o.setName('nickname').setDescription('Locked nickname, or "off" to remove lock').setRequired(true).setMaxLength(32))
+    .addStringOption(o => o.setName('reason').setDescription('Reason'));
+
+  const imute = new SlashCommandBuilder()
+    .setName('imute')
+    .setDescription('Image-mute a member (revoke Attach Files & Embed Links)')
+    .addUserOption(o => o.setName('user').setDescription('Target member').setRequired(true))
+    .addStringOption(o => o.setName('duration').setDescription('Optional duration (e.g. 1h, 1d)'))
+    .addStringOption(o => o.setName('reason').setDescription('Reason'));
+
+  const iunmute = new SlashCommandBuilder()
+    .setName('iunmute')
+    .setDescription('Remove an active image mute from a member')
+    .addUserOption(o => o.setName('user').setDescription('Target member').setRequired(true))
+    .addStringOption(o => o.setName('reason').setDescription('Reason'));
+
+  const rmute = new SlashCommandBuilder()
+    .setName('rmute')
+    .setDescription('Reaction-mute a member (revoke Add Reactions & External Emojis)')
+    .addUserOption(o => o.setName('user').setDescription('Target member').setRequired(true))
+    .addStringOption(o => o.setName('duration').setDescription('Optional duration (e.g. 1h, 1d)'))
+    .addStringOption(o => o.setName('reason').setDescription('Reason'));
+
+  const runmute = new SlashCommandBuilder()
+    .setName('runmute')
+    .setDescription('Remove an active reaction mute from a member')
+    .addUserOption(o => o.setName('user').setDescription('Target member').setRequired(true))
+    .addStringOption(o => o.setName('reason').setDescription('Reason'));
+
   return [
     ban, unban, softban, kick, mute, unmute, warn,
+    massban, masskick, hardban, unbanall, jail, unjail, strip, nuke, lockdown, forcenick,
+    imute, iunmute, rmute, runmute,
     warnings, delwarn, clearwarns, modlogs, modCase, reason, appeal,
     lock, unlock, hide, unhide, slowmode, purge, nick, temprole,
   ];
@@ -562,6 +769,8 @@ function buildModSlashCommands() {
 
 const MOD_SLASH_NAMES = new Set([
   'ban', 'unban', 'softban', 'kick', 'mute', 'unmute', 'warn',
+  'massban', 'masskick', 'hardban', 'unbanall', 'jail', 'unjail', 'strip', 'nuke', 'lockdown', 'forcenick',
+  'imute', 'iunmute', 'rmute', 'runmute',
   'warnings', 'delwarn', 'clearwarns', 'modlogs', 'case', 'reason', 'appeal',
   'lock', 'unlock', 'hide', 'unhide', 'slowmode', 'purge', 'nick', 'temprole',
 ]);
@@ -577,26 +786,39 @@ async function handleModSlash(client, interaction) {
 
   const permMap = {
     ban: P.BanMembers, unban: P.BanMembers, softban: P.BanMembers,
-    kick: P.KickMembers, mute: P.ModerateMembers, unmute: P.ModerateMembers,
+    massban: P.BanMembers, hardban: P.Administrator, unbanall: P.Administrator,
+    kick: P.KickMembers, masskick: P.KickMembers,
+    mute: P.ModerateMembers, unmute: P.ModerateMembers,
+    jail: P.ModerateMembers, unjail: P.ModerateMembers,
+    imute: P.ModerateMembers, iunmute: P.ModerateMembers, rmute: P.ModerateMembers, runmute: P.ModerateMembers,
+    strip: P.Administrator, nuke: P.ManageChannels, lockdown: P.ManageChannels,
     warn: P.ModerateMembers, lock: P.ManageChannels, unlock: P.ManageChannels,
     hide: P.ManageChannels, unhide: P.ManageChannels,
-    slowmode: P.ManageChannels, purge: P.ManageMessages, nick: P.ManageNicknames,
+    slowmode: P.ManageChannels, purge: P.ManageMessages,
+    nick: P.ManageNicknames, forcenick: P.ManageNicknames,
     temprole: P.ManageRoles,
   };
   const actionMap = {
     ban: 'ban', unban: 'ban', softban: 'ban',
+    massban: 'mass', masskick: 'mass', nuke: 'mass', lockdown: 'mass',
     kick: 'kick',
     mute: 'mute', unmute: 'mute',
+    jail: 'jail', unjail: 'jail', imute: 'jail', iunmute: 'jail', rmute: 'jail', runmute: 'jail',
     warn: 'warn', warnings: 'warn', delwarn: 'warn', clearwarns: 'warn',
     modlogs: 'cases', case: 'cases', reason: 'cases',
     appeal: 'appeals',
     lock: 'channel', unlock: 'channel', hide: 'channel', unhide: 'channel', slowmode: 'channel',
     purge: 'purge',
-    nick: 'nick',
+    nick: 'nick', forcenick: 'nick',
     temprole: 'temprole',
   };
 
-  if (!isModAuthorized(interaction.member, cfg, permMap[cmd] || P.ModerateMembers, actionMap[cmd])) {
+  if (['hardban', 'unbanall', 'strip'].includes(cmd)) {
+    if (!isModAdmin(interaction.member, cfg)) {
+      await replyNoModPerms(interaction, cfg);
+      return true;
+    }
+  } else if (!isModAuthorized(interaction.member, cfg, permMap[cmd] || P.ModerateMembers, actionMap[cmd])) {
     await replyNoModPerms(interaction, cfg);
     return true;
   }
@@ -916,9 +1138,188 @@ async function handleModSlash(client, interaction) {
     const user = interaction.options.getUser('user');
     const botsOnly = interaction.options.getBoolean('bots_only') ?? false;
     const contains = interaction.options.getString('contains');
+    const hasFilter = interaction.options.getString('has');
     await interaction.deferReply({ ephemeral: true });
-    const res = await executePurge(interaction.guild, interaction.member, interaction.channel, amount, { user, botsOnly, contains });
+    const res = await executePurge(interaction.guild, interaction.member, interaction.channel, amount, {
+      user, botsOnly, contains, hasFilter,
+    });
     await replyV2(interaction, res.ok ? res.panel : v2Notice(`${cross}   ${res.error}`), { ephemeral: true });
+    return true;
+  }
+
+  if (cmd === 'massban') {
+    const usersRaw = interaction.options.getString('users', true);
+    const reasonStr = interaction.options.getString('reason') || 'Mass ban';
+    const delSec = interaction.options.getInteger('delete_messages') ?? 0;
+    const dmUsers = interaction.options.getBoolean('dm_users') ?? true;
+    await interaction.deferReply();
+    const res = await prem.executeMassBan(interaction.guild, interaction.member, {
+      rawTargets: usersRaw, deleteSeconds: delSec, reason: reasonStr, dmUsers,
+    });
+    await replyV2(interaction, res.ok ? res.panel : v2Notice(`${cross}   ${res.error}`), { allowedMentions: { parse: [] } });
+    return true;
+  }
+
+  if (cmd === 'masskick') {
+    const usersRaw = interaction.options.getString('users', true);
+    const reasonStr = interaction.options.getString('reason') || 'Mass kick';
+    const dmUsers = interaction.options.getBoolean('dm_users') ?? true;
+    await interaction.deferReply();
+    const res = await prem.executeMassKick(interaction.guild, interaction.member, {
+      rawTargets: usersRaw, reason: reasonStr, dmUsers,
+    });
+    await replyV2(interaction, res.ok ? res.panel : v2Notice(`${cross}   ${res.error}`), { allowedMentions: { parse: [] } });
+    return true;
+  }
+
+  if (cmd === 'hardban') {
+    const sub = interaction.options.getSubcommand(true);
+    if (sub === 'list') {
+      const ids = Array.isArray(cfg?.mod_hardban_ids) ? cfg.mod_hardban_ids : [];
+      const body = ids.length ? ids.map(id => `· <@${id}>  *(\`${id}\`)*`).join('\n') : '*no hardbanned users.*';
+      await replyV2(interaction, v2ModPanel({
+        title: `${getEmoji(cfg, 'modBan')}   **hardban list**`,
+        body,
+        footer: `${ids.length} hardbanned user(s)`,
+        accentColor: getEmbedColor(cfg),
+      }), { ephemeral: true, allowedMentions: { parse: [] } });
+      return true;
+    }
+    if (sub === 'remove') {
+      const uid = interaction.options.getString('user_id', true).trim().replace(/[<@!>]/g, '');
+      const reasonStr = interaction.options.getString('reason') || 'Hardban lifted';
+      await interaction.deferReply();
+      const res = await prem.executeUnhardban(interaction.guild, interaction.member, { userId: uid, reason: reasonStr });
+      await replyV2(interaction, res.ok ? res.panel : v2Notice(`${cross}   ${res.error}`), { allowedMentions: { parse: [] } });
+      return true;
+    }
+    const user = interaction.options.getUser('user', true);
+    if (await isTargetImmune(interaction.guild, user.id, cfg)) { await replyImmuneBlocked(interaction, cfg); return true; }
+    const reasonStr = interaction.options.getString('reason') || 'Hardbanned by Admin';
+    await interaction.deferReply();
+    const res = await prem.executeHardban(interaction.guild, interaction.member, { targetUser: user, reason: reasonStr });
+    await replyV2(interaction, res.ok ? res.panel : v2Notice(`${cross}   ${res.error}`), { allowedMentions: { parse: [] } });
+    return true;
+  }
+
+  if (cmd === 'unbanall') {
+    const panel = prem.buildConfirmActionPanel(interaction.guild, cfg, {
+      kind: 'unbanall',
+      userId: interaction.user.id,
+      detail: 'click **confirm** to unban all regular banned users (hardbanned users stay protected).',
+    });
+    await replyV2(interaction, panel, { ephemeral: true, allowedMentions: { parse: [] } });
+    return true;
+  }
+
+  if (cmd === 'jail' || cmd === 'unjail') {
+    const user = interaction.options.getUser('user', true);
+    const targetMember = await interaction.guild.members.fetch(user.id).catch(() => null);
+    if (!targetMember) {
+      await replyV2(interaction, v2Notice(`${cross}   that user is not in this server.`), { ephemeral: true });
+      return true;
+    }
+    if (await isTargetImmune(interaction.guild, targetMember, cfg)) { await replyImmuneBlocked(interaction, cfg); return true; }
+    const reasonStr = interaction.options.getString('reason') || (cmd === 'jail' ? 'No reason provided.' : 'Unjailed by moderator');
+
+    if (cmd === 'jail') {
+      const durStr = interaction.options.getString('duration');
+      const durationMs = durStr ? parseDuration(durStr) : null;
+      if (durStr && !durationMs) {
+        await replyV2(interaction, v2Notice(`${cross}   invalid duration — examples: \`30m\`, \`1h\`, \`1d\`.`), { ephemeral: true });
+        return true;
+      }
+      const appealOpt = interaction.options.getBoolean('appeal');
+      await interaction.deferReply();
+      const res = await prem.executeJail(interaction.guild, interaction.member, {
+        targetMember, durationMs, reason: reasonStr, appeal: appealOpt,
+      });
+      await replyV2(interaction, res.ok ? res.panel : v2Notice(`${cross}   ${res.error}`), { allowedMentions: { parse: [] } });
+      return true;
+    }
+
+    await interaction.deferReply();
+    const res = await prem.executeUnjail(interaction.guild, interaction.member, { targetMember, reason: reasonStr });
+    await replyV2(interaction, res.ok ? res.panel : v2Notice(`${cross}   ${res.error}`), { allowedMentions: { parse: [] } });
+    return true;
+  }
+
+  if (cmd === 'strip') {
+    const user = interaction.options.getUser('user', true);
+    const targetMember = await interaction.guild.members.fetch(user.id).catch(() => null);
+    if (!targetMember) {
+      await replyV2(interaction, v2Notice(`${cross}   that user is not in this server.`), { ephemeral: true });
+      return true;
+    }
+    if (await isTargetImmune(interaction.guild, targetMember, cfg)) { await replyImmuneBlocked(interaction, cfg); return true; }
+    const reasonStr = interaction.options.getString('reason') || 'Staff roles stripped';
+    await interaction.deferReply();
+    const res = await prem.executeStrip(interaction.guild, interaction.member, { targetMember, reason: reasonStr });
+    await replyV2(interaction, res.ok ? res.panel : v2Notice(`${cross}   ${res.error}`), { allowedMentions: { parse: [] } });
+    return true;
+  }
+
+  if (cmd === 'nuke') {
+    const ch = interaction.options.getChannel('channel') || interaction.channel;
+    const panel = prem.buildConfirmActionPanel(interaction.guild, cfg, {
+      kind: 'nuke',
+      userId: interaction.user.id,
+      channelId: ch.id,
+      detail: `this will **clone and delete** <#${ch.id}> to wipe all message history.`,
+    });
+    await replyV2(interaction, panel, { ephemeral: true, allowedMentions: { parse: [] } });
+    return true;
+  }
+
+  if (cmd === 'lockdown') {
+    const act = interaction.options.getString('action', true);
+    const reasonStr = interaction.options.getString('reason') || null;
+    await interaction.deferReply();
+    const res = await prem.executeLockdown(interaction.guild, interaction.member, act === 'start', reasonStr);
+    await replyV2(interaction, res.ok ? res.panel : v2Notice(`${cross}   ${res.error}`), { allowedMentions: { parse: [] } });
+    return true;
+  }
+
+  if (cmd === 'forcenick') {
+    const user = interaction.options.getUser('user', true);
+    const targetMember = await interaction.guild.members.fetch(user.id).catch(() => null);
+    if (!targetMember) {
+      await replyV2(interaction, v2Notice(`${cross}   that user is not in this server.`), { ephemeral: true });
+      return true;
+    }
+    if (await isTargetImmune(interaction.guild, targetMember, cfg)) { await replyImmuneBlocked(interaction, cfg); return true; }
+    const nickname = interaction.options.getString('nickname', true);
+    const reasonStr = interaction.options.getString('reason') || 'No reason provided.';
+    await interaction.deferReply();
+    const res = await prem.executeForceNick(interaction.guild, interaction.member, {
+      targetMember, nickname, reason: reasonStr,
+    });
+    await replyV2(interaction, res.ok ? res.panel : v2Notice(`${cross}   ${res.error}`), { allowedMentions: { parse: [] } });
+    return true;
+  }
+
+  if (['imute', 'iunmute', 'rmute', 'runmute'].includes(cmd)) {
+    const user = interaction.options.getUser('user', true);
+    const targetMember = await interaction.guild.members.fetch(user.id).catch(() => null);
+    if (!targetMember) {
+      await replyV2(interaction, v2Notice(`${cross}   that user is not in this server.`), { ephemeral: true });
+      return true;
+    }
+    if (await isTargetImmune(interaction.guild, targetMember, cfg)) { await replyImmuneBlocked(interaction, cfg); return true; }
+    const restrict = cmd === 'imute' || cmd === 'rmute';
+    const kind = cmd.startsWith('i') ? 'imute' : 'rmute';
+    const durStr = restrict ? interaction.options.getString('duration') : null;
+    const durationMs = durStr ? parseDuration(durStr) : null;
+    if (durStr && !durationMs) {
+      await replyV2(interaction, v2Notice(`${cross}   invalid duration — examples: \`1h\`, \`1d\`.`), { ephemeral: true });
+      return true;
+    }
+    const reasonStr = interaction.options.getString('reason') || 'No reason provided.';
+    await interaction.deferReply();
+    const res = await prem.executeMediaRestrict(interaction.guild, interaction.member, {
+      targetMember, kind, restrict, durationMs, reason: reasonStr,
+    });
+    await replyV2(interaction, res.ok ? res.panel : v2Notice(`${cross}   ${res.error}`), { allowedMentions: { parse: [] } });
     return true;
   }
 

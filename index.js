@@ -1,15 +1,19 @@
 'use strict';
 require('dotenv').config();
 
-const { Client, GatewayIntentBits, Partials, Options } = require('discord.js');
+const { Client, GatewayIntentBits, Partials, Events, Options, version: djsVersion } = require('discord.js');
 const DB = require('./db');
-const { BOT_NAME, PREFIX } = require('./src/constants');
+const { BOT_NAME, PREFIX, OWNER_ID } = require('./src/constants');
+const { logInfo, logWarn, logError } = require('./src/logger');
 const { applyBotPresence } = require('./src/utils');
 const { reconcileAllModTimers, enforceActiveMuteOnJoin, startModSweeper } = require('./src/features/moderation');
+const { enforceJailAndForcedNickOnJoin, enforceForcedNickOnUpdate } = require('./src/features/modPremium');
 const {
   handleGuildMemberAdd, handleGuildMemberUpdate, handleGuildMemberRemove,
   applyJoinRoles, handleJoinRoleMemberUpdate,
 } = require('./src/features/welcome');
+const { handleMessageForSticky, handleChannelDeleteForSticky } = require('./src/features/sticky');
+const { handleReactionAdd, handleReactionRemove } = require('./src/features/reactionRoles');
 const { recordLiveUserMessage } = require('./src/features/messages');
 const {
   syncGuildLevelsFromMessageStats, processLevelMessage,
@@ -33,12 +37,14 @@ const client = new Client({
     GatewayIntentBits.GuildVoiceStates,
     GatewayIntentBits.GuildModeration,
     GatewayIntentBits.GuildInvites,
+    GatewayIntentBits.GuildMessageReactions,
   ],
   partials: [
     Partials.Message,
     Partials.Channel,
     Partials.GuildMember,
     Partials.User,
+    Partials.Reaction,
   ],
   makeCache: Options.cacheWithLimits({
     ...Options.DefaultMakeCacheSettings,
@@ -46,22 +52,53 @@ const client = new Client({
   }),
 });
 
-client.once('ready', async () => {
-  console.log(`✓ ${BOT_NAME} online → ${client.user.tag}`);
+const dbSummary = DB.getDbSummary();
+logInfo('BOOT', `Starting ${BOT_NAME} (Node ${process.version}, discord.js v${djsVersion})`);
+logInfo(
+  'DB',
+  `Loaded data.json (guilds=${dbSummary.guilds}, cases=${dbSummary.cases}, stickies=${dbSummary.stickies}, rx=${dbSummary.reactionMessages}, panels=${dbSummary.rolePanels})`
+);
+logInfo('CONFIG', `Prefix="${PREFIX}" | OWNER_ID=${OWNER_ID ? 'set' : 'not set'}`);
+
+process.on('unhandledRejection', (reason) => {
+  logError('PROCESS', 'Unhandled promise rejection', reason instanceof Error ? reason : new Error(String(reason)));
+});
+process.on('uncaughtException', (err) => {
+  logError('PROCESS', 'Uncaught exception', err);
+});
+for (const sig of ['SIGINT', 'SIGTERM']) {
+  process.on(sig, () => {
+    logInfo('SHUTDOWN', `Received ${sig} — flushing database and closing Discord client...`);
+    try { DB.flushSave(); } catch (_) {}
+    try { client.destroy(); } catch (_) {}
+    process.exit(0);
+  });
+}
+
+client.on('error', (err) => logError('GATEWAY', 'Discord client error', err));
+client.on('warn', (msg) => logWarn('GATEWAY', msg));
+client.on('shardError', (err, shardId) => logError('SHARD', `Shard ${shardId} error`, err));
+client.on('shardDisconnect', (evt, shardId) => logWarn('SHARD', `Shard ${shardId} disconnected (code=${evt?.code ?? 'unknown'})`));
+client.on('shardReconnecting', (shardId) => logInfo('SHARD', `Shard ${shardId} reconnecting...`));
+client.on('shardResume', (shardId, replayed) => logInfo('SHARD', `Shard ${shardId} resumed (replayed ${replayed} events)`));
+
+client.once(Events.ClientReady, async () => {
+  logInfo('READY', `${BOT_NAME} online -> ${client.user.tag} (id=${client.user.id}, guilds=${client.guilds.cache.size})`);
 
   const emojiRes = await syncApplicationEmojis(client);
-  console.log(`[Emojis] Bound ${emojiRes.bound}/${emojiRes.total} application emojis`);
+  logInfo('EMOJIS', `Bound ${emojiRes.bound}/${emojiRes.total} application emojis`);
 
   await registerSlashCommands(client);
 
   await reconcileAllModTimers(client).catch(err =>
-    console.error('[Mod] reconcile error:', err.message)
+    logError('MOD', 'Timer reconcile failed', err)
   );
   startModSweeper(client);
   startVoiceLevelTicker(client);
   DB.pruneWelcomeSent();
 
-  applyBotPresence(client, DB.getBotPresence());
+  const pres = applyBotPresence(client, DB.getBotPresence());
+  logInfo('PRESENCE', `Applied status="${pres?.status || 'dnd'}" activity="${pres?.activity_type || 'none'}"${pres?.activity_text ? ` text="${pres.activity_text}"` : ''}`);
 
   for (const guild of client.guilds.cache.values()) {
     guild.members.fetch().catch(() => {});
@@ -70,13 +107,16 @@ client.once('ready', async () => {
 });
 
 client.on('guildMemberAdd', (member) => {
-  enforceActiveMuteOnJoin(member).catch(err => console.error('[Mod] Mute rejoin error:', err.message));
-  applyJoinRoles(member).catch(err => console.error('[JoinRole] Join error:', err.message));
+  logInfo('MEMBER', `${member.user?.tag || member.id} joined ${member.guild?.name || member.guild?.id}`);
+  enforceActiveMuteOnJoin(member).catch(err => logError('MOD', 'Mute rejoin check failed', err));
+  enforceJailAndForcedNickOnJoin(member).catch(err => logError('MOD', 'Jail/nick rejoin check failed', err));
+  applyJoinRoles(member).catch(err => logError('JOINROLE', 'Join role assignment failed', err));
   handleGuildMemberAdd(member);
   logMemberJoin(member).catch(() => {});
 });
 
 client.on('guildMemberUpdate', (oldMember, newMember) => {
+  enforceForcedNickOnUpdate(oldMember, newMember).catch(() => {});
   handleJoinRoleMemberUpdate(oldMember, newMember);
   handleGuildMemberUpdate(oldMember, newMember);
   logMemberRoleUpdate(oldMember, newMember).catch(() => {});
@@ -109,6 +149,7 @@ client.on('channelCreate', (channel) => {
 });
 
 client.on('channelDelete', (channel) => {
+  handleChannelDeleteForSticky(channel);
   logChannelDelete(channel).catch(() => {});
 });
 
@@ -144,6 +185,18 @@ client.on('guildBanRemove', (ban) => {
   handleGuildBanRemove(ban).catch(() => {});
 });
 
+client.on('messageReactionAdd', (reaction, user) => {
+  handleReactionAdd(reaction, user).catch(err =>
+    console.error('[ReactionRole] add error:', err.message)
+  );
+});
+
+client.on('messageReactionRemove', (reaction, user) => {
+  handleReactionRemove(reaction, user).catch(err =>
+    console.error('[ReactionRole] remove error:', err.message)
+  );
+});
+
 client.on('interactionCreate', async (interaction) => {
   await handleSlashInteraction(client, interaction).catch(err =>
     console.error('[Interaction] Error:', err)
@@ -161,6 +214,7 @@ client.on('messageCreate', async (message) => {
     void processLevelMessage(client, message, cfg).catch(err =>
       console.error('[Leveling] message error:', err.message)
     );
+    handleMessageForSticky(message);
   }
 
   if (!message.author?.bot && message.content?.startsWith(PREFIX)) {
@@ -171,11 +225,12 @@ client.on('messageCreate', async (message) => {
 });
 
 if (!process.env.BOT_TOKEN) {
-  console.error('✕ BOT_TOKEN missing in .env — add BOT_TOKEN and OWNER_ID before starting Zuko.');
+  logError('AUTH', 'BOT_TOKEN missing in environment / .env — add BOT_TOKEN and OWNER_ID before starting Zuko.');
   process.exit(1);
 }
 
+logInfo('GATEWAY', 'Logging in to Discord...');
 client.login(process.env.BOT_TOKEN).catch(err => {
-  console.error('✕ Login failed:', err.message);
+  logError('AUTH', 'Discord login failed', err);
   process.exit(1);
 });

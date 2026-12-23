@@ -2,6 +2,7 @@
 
 const { SlashCommandBuilder, ChannelType, ComponentType, REST, Routes } = require('discord.js');
 const DB = require('../../db');
+const { logInfo, logError } = require('../logger');
 const {
   BOT_NAME, EMOJIS, DEFAULT_EMBED_COLOR, IGNORE_CATEGORIES, applyPortalEmojis,
 } = require('../constants');
@@ -29,6 +30,11 @@ const {
 const {
   buildWelcomePayload, getMissingWelcomeAttachments, handleWelcomeQuickPingButton, showWelcomeJsonModal, handleWelcomeModalSubmit,
 } = require('../features/welcome');
+const { handleStickySlash, handleStickyModalSubmit } = require('../features/sticky');
+const { handleModPremiumButton } = require('../features/modPremium');
+const {
+  handleReactionRoleSlash, handleReactionRoleAutocomplete, handleReactionRoleInteraction,
+} = require('../features/reactionRoles');
 const {
   buildMessageScanProgressPanel, handleMessageScanButton, scanGuildMessageHistory, requestStopMessageScan,
 } = require('../features/messages');
@@ -428,8 +434,111 @@ function buildSlashCommands() {
       .addStringOption(o => o.setName('command').setDescription('Command key (omit to clear all)').setAutocomplete(true))
     );
 
+  const stickyCmd = new SlashCommandBuilder()
+    .setName('sticky')
+    .setDescription('Manage debounced sticky messages that stay at the bottom of a channel (Staff+)')
+    .addSubcommand(s => s
+      .setName('set')
+      .setDescription('Set or replace the sticky message in a channel (omit message & file for modal)')
+      .addStringOption(o => o.setName('message').setDescription('Sticky text or inline JSON (omit to open modal)').setMaxLength(2000))
+      .addAttachmentOption(o => o.setName('file').setDescription('Or upload a .json embed / V2 file'))
+      .addStringOption(o => o.setName('title').setDescription('Optional header title').setMaxLength(120))
+      .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
+      .addIntegerOption(o => o.setName('delay').setDescription('Seconds to wait after last message before reposting (3-120, default 5)').setMinValue(3).setMaxValue(120))
+      .addBooleanOption(o => o.setName('plain_text').setDescription('Send as plain text instead of a V2 container card'))
+    )
+    .addSubcommand(s => s
+      .setName('remove')
+      .setDescription('Remove sticky message from a channel')
+      .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
+    )
+    .addSubcommand(s => s
+      .setName('pause')
+      .setDescription('Temporarily pause reposting a channel\'s sticky message')
+      .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
+    )
+    .addSubcommand(s => s
+      .setName('resume')
+      .setDescription('Resume & immediately repost a paused sticky message')
+      .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
+    )
+    .addSubcommand(s => s
+      .setName('list')
+      .setDescription('List all configured sticky messages across the server')
+    );
+
+  const reactionRoleCmd = new SlashCommandBuilder()
+    .setName('reactionrole')
+    .setDescription('Manage emoji reaction roles and plain V2 button/dropdown role panels (Staff+)')
+    .addSubcommand(s => s
+      .setName('add')
+      .setDescription('Bind an emoji reaction on any message to a role')
+      .addStringOption(o => o.setName('message_id').setDescription('Target message ID or message link').setRequired(true))
+      .addStringOption(o => o.setName('emoji').setDescription('Emoji to react with').setRequired(true))
+      .addRoleOption(o => o.setName('role').setDescription('Role to grant on reaction').setRequired(true))
+      .addChannelOption(o => o.setName('channel').setDescription('Channel containing the message (optional if using link)').addChannelTypes(...TEXT_CH))
+      .addStringOption(o => o.setName('mode').setDescription('Behavior on this message').addChoices(
+        { name: 'Toggle (Multiple allowed - Default)', value: 'normal' },
+        { name: 'Unique (Only 1 role per message)', value: 'unique' },
+        { name: 'Verify / Add-Only (Unreact does not remove)', value: 'verify' },
+      ))
+    )
+    .addSubcommand(s => s
+      .setName('remove')
+      .setDescription('Remove emoji reaction-role binding(s) from a message')
+      .addStringOption(o => o.setName('message_id').setDescription('Target message ID or link').setRequired(true))
+      .addStringOption(o => o.setName('emoji').setDescription('Specific emoji to unbind (omit with role to clear all)'))
+      .addRoleOption(o => o.setName('role').setDescription('Specific role to unbind'))
+      .addChannelOption(o => o.setName('channel').setDescription('Channel containing the message').addChannelTypes(...TEXT_CH))
+    )
+    .addSubcommand(s => s
+      .setName('panel-create')
+      .setDescription('Create or edit a plain Components V2 role panel (buttons or dropdown)')
+      .addStringOption(o => o.setName('name').setDescription('Panel key name (e.g. pronouns, colors)').setRequired(true).setMaxLength(40))
+      .addStringOption(o => o.setName('title').setDescription('Panel heading shown in the card').setMaxLength(100))
+      .addStringOption(o => o.setName('description').setDescription('Optional intro text above the roles').setMaxLength(1000))
+      .addStringOption(o => o.setName('style').setDescription('UI control style').addChoices(
+        { name: 'Buttons (Default)', value: 'buttons' },
+        { name: 'Dropdown Select Menu', value: 'select' },
+      ))
+      .addStringOption(o => o.setName('mode').setDescription('Selection mode').addChoices(
+        { name: 'Toggle (Multiple allowed)', value: 'toggle' },
+        { name: 'Unique (Only 1 role at a time)', value: 'unique' },
+        { name: 'Verify / Claim-Only', value: 'verify' },
+      ))
+    )
+    .addSubcommand(s => s
+      .setName('panel-add')
+      .setDescription('Add a role button/option to a role panel (auto-updates posted panel)')
+      .addStringOption(o => o.setName('name').setDescription('Panel key').setRequired(true).setAutocomplete(true))
+      .addRoleOption(o => o.setName('role').setDescription('Role to add').setRequired(true))
+      .addStringOption(o => o.setName('label').setDescription('Custom button/option text (defaults to role name)').setMaxLength(80))
+      .addStringOption(o => o.setName('emoji').setDescription('Optional emoji on button/option'))
+    )
+    .addSubcommand(s => s
+      .setName('panel-remove')
+      .setDescription('Remove a role from a role panel (auto-updates posted panel)')
+      .addStringOption(o => o.setName('name').setDescription('Panel key').setRequired(true).setAutocomplete(true))
+      .addRoleOption(o => o.setName('role').setDescription('Role to remove').setRequired(true))
+    )
+    .addSubcommand(s => s
+      .setName('panel-post')
+      .setDescription('Post (or refresh) a V2 role panel in a channel')
+      .addStringOption(o => o.setName('name').setDescription('Panel key').setRequired(true).setAutocomplete(true))
+      .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
+    )
+    .addSubcommand(s => s
+      .setName('list')
+      .setDescription('List all emoji reaction-role messages and V2 role panels')
+    )
+    .addSubcommand(s => s
+      .setName('delete')
+      .setDescription('Delete a saved V2 role panel or clear a reaction-role message')
+      .addStringOption(o => o.setName('target').setDescription('Panel name or reaction message ID').setRequired(true).setAutocomplete(true))
+    );
+
   return [
-    help, ahelp, setup, say, template, whois, levelCmd, messageScan, ignore, accessCmd,
+    help, ahelp, setup, say, template, whois, levelCmd, stickyCmd, reactionRoleCmd, messageScan, ignore, accessCmd,
     ...buildModSlashCommands(),
   ].map(c => c.toJSON());
 }
@@ -443,9 +552,9 @@ async function registerSlashCommands(client) {
   for (const guild of client.guilds.cache.values()) {
     try {
       await rest.put(Routes.applicationGuildCommands(client.user.id, guild.id), { body });
-      console.log(`[Slash] Registered ${body.length} commands in ${guild.name} (${guild.id})`);
+      logInfo('SLASH', `Registered ${body.length} commands in ${guild.name} (${guild.id})`);
     } catch (err) {
-      console.error(`[Slash] Failed registering in ${guild.id}:`, err.message);
+      logError('SLASH', `Failed registering commands in ${guild.name || guild.id}`, err);
     }
   }
 }
@@ -794,6 +903,7 @@ async function handleSetupSlash(interaction) {
 async function handleSlashInteraction(client, interaction) {
   if (interaction.isAutocomplete()) {
     if (interaction.commandName === 'template' && handleTemplateAutocomplete(interaction)) return;
+    if (interaction.commandName === 'reactionrole' && handleReactionRoleAutocomplete(interaction)) return;
     const focused = interaction.options.getFocused(true);
     if (interaction.commandName === 'access' && focused?.name === 'command') {
       const q = String(focused.value || '').toLowerCase();
@@ -824,6 +934,7 @@ async function handleSlashInteraction(client, interaction) {
 
   if (interaction.isModalSubmit()) {
     if (interaction.customId === 'welcome:modal:json') return handleWelcomeModalSubmit(interaction);
+    if (interaction.customId?.startsWith('sticky:modal:')) return handleStickyModalSubmit(interaction);
     if (interaction.customId?.startsWith('tpl:modal:')) return handleTemplateModalSubmit(interaction);
     if (interaction.customId?.startsWith('mod_app:')) return handleModAppealInteraction(client, interaction);
     return;
@@ -833,10 +944,16 @@ async function handleSlashInteraction(client, interaction) {
     if (interaction.customId === 'welcome_ping' || interaction.customId === 'p_364463715065532423') {
       return handleWelcomeQuickPingButton(interaction);
     }
+    if (interaction.customId.startsWith('rr:btn:')) return handleReactionRoleInteraction(interaction);
+    if (interaction.customId.startsWith('modprem:')) return handleModPremiumButton(interaction);
     if (interaction.customId.startsWith('modact:toggle:')) return handleStaffActionToggleButton(interaction);
     if (interaction.customId.startsWith('mod_app:')) return handleModAppealInteraction(client, interaction);
     if (interaction.customId.startsWith('msgscan:')) return handleMessageScanButton(interaction);
     return;
+  }
+
+  if (interaction.isStringSelectMenu?.() && interaction.customId?.startsWith('rr:sel:')) {
+    return handleReactionRoleInteraction(interaction);
   }
 
   if (!interaction.isChatInputCommand() || !interaction.guild) return;
@@ -846,6 +963,10 @@ async function handleSlashInteraction(client, interaction) {
   const cfg = DB.getConfig(gid);
   const check = getEmoji(cfg, 'check');
   const cross = getEmoji(cfg, 'cross');
+  const subGroup = interaction.options.getSubcommandGroup(false);
+  const subCmd = interaction.options.getSubcommand(false);
+  const cmdLabel = [cmd, subGroup, subCmd].filter(Boolean).join(' ');
+  logInfo('CMD', `${interaction.user?.tag || interaction.user?.id} ran /${cmdLabel} in #${interaction.channel?.name || interaction.channelId} (${interaction.guild.name})`);
 
   if (await handleModSlash(client, interaction)) return;
 
@@ -1049,6 +1170,10 @@ async function handleSlashInteraction(client, interaction) {
       ), { ephemeral: true, allowedMentions: { parse: [] } });
     }
   }
+
+  if (cmd === 'sticky') return handleStickySlash(interaction);
+
+  if (cmd === 'reactionrole') return handleReactionRoleSlash(interaction);
 
   if (cmd === 'message-scan') {
     if (!isOwnerOrAdmin(interaction.member)) {

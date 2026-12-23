@@ -1,6 +1,7 @@
 'use strict';
 
 const DB = require('../../db');
+const { logInfo } = require('../logger');
 const { PREFIX, DEFAULT_EMBED_COLOR, BOT_NAME } = require('../constants');
 const {
   fmt, fmtDuration, parseHexColor, formatHexColor, getEmoji, getEmbedColor,
@@ -30,6 +31,7 @@ async function handlePrefixCommand(client, message, cfg) {
   const gid = message.guild.id;
   const check = getEmoji(cfg, 'check');
   const cross = getEmoji(cfg, 'cross');
+  logInfo('PREFIX', `${message.author?.tag || message.author?.id} ran ${PREFIX}${command} in #${message.channel?.name || message.channelId} (${message.guild.name})`);
 
   if (command === 'help') {
     return sendHelpMenu(message, message.author.id, client, false, args[0] || 'general');

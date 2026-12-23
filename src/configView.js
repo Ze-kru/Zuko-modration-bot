@@ -42,12 +42,15 @@ function buildConfigSectionBody(guildId, tab, cfg) {
     const staffActions = getStaffModActions(cfg);
     const enabledStaff = STAFF_ACTION_ORDER.filter(k => staffActions[k]).map(k => STAFF_ACTION_META[k].label);
     const appDef = cfg?.mod_appeal_defaults || {};
+    const hardbans = Array.isArray(cfg?.mod_hardban_ids) ? cfg.mod_hardban_ids.length : 0;
+    const warnRules = Array.isArray(cfg?.mod_warn_thresholds) ? cfg.mod_warn_thresholds.length : 0;
     return {
-      subtitle: 'moderation roles & appeals',
+      subtitle: 'moderation roles, jail, warnings & appeals',
       body:
         `${sp}   **mod / staff role**  ·  ${roleLabel(cfg?.mod_role_id)}\n` +
         `${sp}   **admin roles**  ·  ${admins.length ? admins.map(id => `<@&${id}>`).join(' ') : '*administrators only*'}\n` +
-        `${sp}   **mute role**  ·  ${roleLabel(cfg?.mod_mute_role_id)}\n` +
+        `${sp}   **mute role**  ·  ${roleLabel(cfg?.mod_mute_role_id)}   |   **jail role**  ·  ${roleLabel(cfg?.mod_jail_role_id)}\n` +
+        `${sp}   **jail channel**  ·  ${chLabel(cfg?.mod_jail_channel_id)}   |   **hardbans**  ·  \`${hardbans}\`   |   **warn rules**  ·  \`${warnRules}\`\n` +
         `${sp}   **immune roles (${immune.length})**  ·  ${immune.length ? immune.map(id => `<@&${id}>`).join(' ') : '*none*'}\n\n` +
         `${st}   **appeal channel**  ·  ${chLabel(cfg?.mod_appeal_channel_id)}\n` +
         `${st}   **default appealable**  ·  warn ${appDef.warn ? onIcon : offIcon}  ·  mute ${appDef.mute ? onIcon : offIcon}  ·  kick ${appDef.kick ? onIcon : offIcon}  ·  ban ${appDef.ban ? onIcon : offIcon}\n` +
@@ -106,6 +109,9 @@ function buildConfigSectionBody(guildId, tab, cfg) {
   }
 
   const templates = Object.keys(getGuildTemplates(guildId)).length;
+  const stickyCount = DB.getGuildStickies(guildId).length;
+  const rrMsgCount = DB.getGuildReactionRoles(guildId).length;
+  const panelCount = Object.keys(DB.getGuildRolePanels(guildId)).length;
   const ignores = DB.getIgnoredChannels(guildId);
   const igLines = Object.entries(IGNORE_CATEGORIES).map(([k, meta]) => {
     const list = ignores[k] || [];
@@ -124,13 +130,14 @@ function buildConfigSectionBody(guildId, tab, cfg) {
     : '*none*';
 
   return {
-    subtitle: 'welcome, join roles, templates & access',
+    subtitle: 'welcome, join roles, stickies & roles',
     body:
       `${sp}   **welcome channel**  ·  ${welcomeCh}\n` +
       `${sp}   **welcome layout**  ·  \`${welcomeJson}\`   |   **ping role**  ·  ${welcomePing}\n` +
       `${sp}   **onboarding**  ·  \`${welcomeOnb}\`   |   **delete on leave**  ·  \`${welcomeDel}\`\n` +
       `${sp}   **join role(s)**  ·  ${joinRoleLine}\n\n` +
-      `${sp}   **saved templates**  ·  \`${templates}\`\n` +
+      `${sp}   **sticky channels**  ·  \`${stickyCount}\`   |   **templates**  ·  \`${templates}\`\n` +
+      `${sp}   **reaction messages**  ·  \`${rrMsgCount}\`   |   **role panels**  ·  \`${panelCount}\`\n` +
       `${sp}   **command access rules**  ·  \`${accessCount}\`\n\n` +
       `**ignored channels**\n${igLines}`,
   };
