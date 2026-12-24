@@ -106,7 +106,10 @@ function actionEmoji(cfg, action) {
     case 'rmute':        return getEmoji(cfg, 'modCuffs');
     case 'warn':         return getEmoji(cfg, 'modWarn');
     case 'strip':
-    case 'nuke':         return getEmoji(cfg, 'modHazard');
+    case 'nuke':
+    case 'antinuke':
+    case 'antiraid':
+    case 'filter':       return getEmoji(cfg, 'modHazard');
     case 'unban':
     case 'unhardban':
     case 'unbanall':
@@ -146,6 +149,9 @@ function formatActionLabel(action) {
     rmute:        'reaction mute',
     runmute:      'reaction unmute',
     strip:        'staff roles stripped',
+    antinuke:     'anti-nuke triggered',
+    antiraid:     'anti-raid triggered',
+    filter:       'auto-filter action',
     forcenick:    'forced nickname',
     warn:         'warn',
     lock:         'channel locked',
@@ -153,6 +159,7 @@ function formatActionLabel(action) {
     lockdown:     'server lockdown started',
     lockdown_end: 'server lockdown ended',
     nuke:         'channel nuked',
+    antinuke:     'anti-nuke triggered',
     purge:        'purge',
     temprole:     'temp role',
     untemprole:   'temp role removed',

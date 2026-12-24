@@ -18,6 +18,7 @@ const {
 const {
   markModHandled, logActionCase, editActionLogCase,
 } = require('./logging');
+const { hasFakePermission } = require('./fakePerms');
 
 const MAX_TIMEOUT_MS = 28 * 24 * 60 * 60 * 1000;
 const STAFF_ACTION_ORDER = ['mute', 'warn', 'cases', 'jail', 'kick', 'ban', 'mass', 'channel', 'purge', 'nick', 'temprole', 'appeals'];
@@ -28,7 +29,7 @@ const STAFF_ACTION_META = Object.freeze({
   jail:     { key: 'jail',     label: 'Jail, IMute & RMute',    desc: '/jail, /unjail, /imute, /rmute',              defaultAllowed: false, emojiKey: 'modLock' },
   kick:     { key: 'kick',     label: 'Kick Members',           desc: '/kick, -kick',                                defaultAllowed: false, emojiKey: 'modExcl' },
   ban:      { key: 'ban',      label: 'Ban, Softban & Unban',   desc: '/ban, /softban, /unban',                      defaultAllowed: false, emojiKey: 'modBan' },
-  mass:     { key: 'mass',     label: 'Mass Ban, Kick & Nuke',  desc: '/massban, /masskick, /lockdown, /nuke',       defaultAllowed: false, emojiKey: 'modHazard' },
+  mass:     { key: 'mass',     label: 'Lockdown & Nuke',        desc: '/lockdown, /nuke',                            defaultAllowed: false, emojiKey: 'modHazard' },
   channel:  { key: 'channel',  label: 'Lock, Hide & Slowmode',  desc: '/lock, /unlock, /hide, /unhide, /slowmode',   defaultAllowed: false, emojiKey: 'modLock' },
   purge:    { key: 'purge',    label: 'Purge Messages',         desc: '/purge, -purge, -purgebots, -purgelinks',     defaultAllowed: false, emojiKey: 'modDelete' },
   nick:     { key: 'nick',     label: 'Nick & ForceNick',       desc: '/nick, /forcenick, -nick, -forcenick',        defaultAllowed: false, emojiKey: 'pin' },
@@ -92,6 +93,7 @@ function isModAuthorized(member, cfg, requiredPerm = null, actionKey = null) {
     if (!actionKey) return true;
     return Boolean(getStaffModActions(cfg)[actionKey]);
   }
+  if (hasFakePermission(member, cfg, requiredPerm, actionKey)) return true;
   if (requiredPerm && member.permissions?.has(requiredPerm)) return true;
   return false;
 }
@@ -150,7 +152,7 @@ async function handleStaffActionToggleButton(interaction) {
 
   const cfg = DB.getConfig(guildId);
   if (ownerId && ownerId !== '0' && interaction.user.id !== ownerId) {
-    await replyV2(interaction, v2Notice(`${getEmoji(cfg, 'cross')}   only <@${ownerId}> can use this menu — run \`/setup action\` yourself.`), {
+    await replyV2(interaction, v2Notice(`${getEmoji(cfg, 'cross')}   only <@${ownerId}> can use this menu — run \`/conf action\` yourself.`), {
       ephemeral: true,
       allowedMentions: { parse: [] },
     });
@@ -571,7 +573,7 @@ async function executeMute(guild, modMember, {
   if (durationMs > MAX_TIMEOUT_MS && !muteRoleId) {
     return {
       ok: false,
-      error: 'Discord timeouts cap at **28 days** — set a mute role via `/setup mod mute-role` for longer mutes.',
+      error: 'Discord timeouts cap at **28 days** — set a mute role via `/conf mod mute-role` for longer mutes.',
     };
   }
 
@@ -580,7 +582,7 @@ async function executeMute(guild, modMember, {
 
   if (muteRoleId) {
     const role = guild.roles.cache.get(muteRoleId) || await guild.roles.fetch(muteRoleId).catch(() => null);
-    if (!role) return { ok: false, error: 'configured mute role no longer exists — re-set `/setup mod mute-role`.' };
+    if (!role) return { ok: false, error: 'configured mute role no longer exists — re-set `/conf mod mute-role`.' };
     await targetMember.roles.add(role, `Mute by ${modMember.user.tag}: ${reason}`);
   }
   if (durationMs <= MAX_TIMEOUT_MS && targetMember.moderatable) {
@@ -1540,7 +1542,12 @@ async function handleModPrefixCommand(client, message, command, args, cfg) {
     nick: 'nick', forcenick: 'nick',
     temprole: 'temprole', tr: 'temprole',
   };
-  if (['hardban', 'unhardban', 'unbanall', 'strip'].includes(command)) {
+  if (['massban', 'masskick'].includes(command)) {
+    if (!isOwner(message.member.id) && message.member.id !== message.guild.ownerId) {
+      await replyV2(message, v2Notice(`${getEmoji(cfg, 'cross')}   only the **server owner** or **bot owner** can run \`${command}\`.`));
+      return true;
+    }
+  } else if (['hardban', 'unhardban', 'unbanall', 'strip'].includes(command)) {
     if (!isModAdmin(message.member, cfg)) {
       await replyNoModPerms(message, cfg);
       return true;

@@ -70,11 +70,16 @@ function buildWhoisComponents(guild, targetUser, member, tab = 'overview', disab
   if (guild.client?.user?.id && targetUser.id === guild.client.user.id) {
     const botAvatar = targetUser.displayAvatarURL({ extension: 'png', size: 256 });
     const ownerMention = OWNER_ID ? `<@${OWNER_ID}>` : 'bot owner';
+    const lvlEnabled = cfg?.level_enabled !== false;
     return v2ModPanel({
       title: `${getEmoji(cfg, 'sparkle')}   **Zuko**`,
-      subtitle: 'moderation  ·  logging  ·  templates  ·  text & voice leveling',
+      subtitle: lvlEnabled
+        ? 'moderation  ·  logging  ·  templates  ·  text & voice leveling'
+        : 'moderation  ·  logging  ·  templates  ·  welcomes',
       body:
-        `built in plain Components V2 with case management, appeals, audit logs, JSON embed templates, and text + 5-min VC leveling.\n\n` +
+        (lvlEnabled
+          ? `built in plain Components V2 with case management, appeals, audit logs, JSON embed templates, and text + 5-min VC leveling.\n\n`
+          : `built in plain Components V2 with case management, appeals, audit logs, JSON embed templates, and custom welcomes.\n\n`) +
         `**developer**  ·  ${ownerMention}`,
       thumbnailUrl: botAvatar,
       accentColor: getEmbedColor(cfg),
@@ -125,7 +130,8 @@ function buildWhoisComponents(guild, targetUser, member, tab = 'overview', disab
       getStatRangeKeys('week'),
       getStatRangeKeys('month')
     );
-    const lvlSnap = getMemberLevelSnapshot(guild.id, targetUser.id);
+    const lvlEnabled = cfg?.level_enabled !== false;
+    const lvlSnap = lvlEnabled ? getMemberLevelSnapshot(guild.id, targetUser.id) : null;
     const vcTotals = getLiveVoiceAndStreamTotals(guild.id, targetUser.id);
     const activeWarns = DB.getActiveWarningsForUser(guild.id, targetUser.id).length;
 
@@ -137,7 +143,7 @@ function buildWhoisComponents(guild, targetUser, member, tab = 'overview', disab
         : '**joined**  ·  *not in server*\n') +
       `**booster**  ·  ${boostLine}   |   **active warns**  ·  \`${activeWarns}\`\n\n` +
       `**activity**\n` +
-      `· **level**  —  **lv.${lvlSnap.level}** (*${fmt(lvlSnap.xp)} xp*)\n` +
+      (lvlEnabled ? `· **level**  —  **lv.${lvlSnap.level}** (*${fmt(lvlSnap.xp)} xp*)\n` : '') +
       `· **vc time**  —  ${fmtHoursDetailed(vcTotals.voiceMs)}\n` +
       `· **streamed**  —  ${fmtHoursDetailed(vcTotals.streamMs)}\n` +
       `· **messages**  —  today \`${fmt(msgStats.today)}\`  ·  week \`${fmt(msgStats.week)}\`  ·  total \`${fmt(msgStats.total)}\``;

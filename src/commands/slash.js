@@ -30,11 +30,13 @@ const {
 const {
   buildWelcomePayload, getMissingWelcomeAttachments, handleWelcomeQuickPingButton, showWelcomeJsonModal, handleWelcomeModalSubmit,
 } = require('../features/welcome');
-const { handleStickySlash, handleStickyModalSubmit } = require('../features/sticky');
 const { handleModPremiumButton } = require('../features/modPremium');
+const { getAntiNukeSettings } = require('../features/antiNuke');
+const { handleAntiRaidSlash } = require('../features/antiRaid');
+const { handleFilterSlash } = require('../features/filters');
 const {
-  handleReactionRoleSlash, handleReactionRoleAutocomplete, handleReactionRoleInteraction,
-} = require('../features/reactionRoles');
+  handleFakePermSlash, getFakePermAutocompleteChoices, hasFakePermission,
+} = require('../features/fakePerms');
 const {
   buildMessageScanProgressPanel, handleMessageScanButton, scanGuildMessageHistory, requestStopMessageScan,
 } = require('../features/messages');
@@ -105,9 +107,10 @@ async function createLongScanUpdater(interaction) {
   return { editStatus, finish };
 }
 
-function buildSlashCommands() {
+function buildSlashCommands(cfg = null) {
+  const levelEnabled = cfg?.level_enabled !== false;
   const setup = new SlashCommandBuilder()
-    .setName('setup')
+    .setName('conf')
     .setDescription(`Configure ${BOT_NAME} server settings`)
     .addSubcommand(s => s
       .setName('view')
@@ -118,6 +121,11 @@ function buildSlashCommands() {
       .setName('color')
       .setDescription('Set the single general embed color across Zuko')
       .addStringOption(o => o.setName('hex').setDescription('Hex color (e.g. #18191C) or "reset"').setRequired(true))
+    )
+    .addSubcommand(s => s
+      .setName('leveling')
+      .setDescription('Enable or disable leveling (hides /level slash command, help entries & level embeds)')
+      .addBooleanOption(o => o.setName('enabled').setDescription('True = enable leveling, False = disable & hide completely'))
     )
     .addSubcommand(s => s
       .setName('status')
@@ -158,7 +166,12 @@ function buildSlashCommands() {
     )
     .addSubcommandGroup(g => g
       .setName('welcome')
-      .setDescription('Configure welcome channel, custom JSON layout & delete-on-leave')
+      .setDescription('Configure welcome toggle, channel, custom JSON layout & delete-on-leave')
+      .addSubcommand(s => s
+        .setName('toggle')
+        .setDescription('Enable or disable welcomes (hides /conf welcome from /help when disabled)')
+        .addBooleanOption(o => o.setName('enabled').setDescription('True = enable welcomes, False = disable & hide from /help'))
+      )
       .addSubcommand(s => s
         .setName('channel')
         .setDescription('Set or disable the welcome channel')
@@ -233,22 +246,103 @@ function buildSlashCommands() {
         .setDescription('Wait for Discord Membership Screening acceptance before assigning join roles')
         .addBooleanOption(o => o.setName('wait').setDescription('True = wait until member passes screening (Recommended)').setRequired(true))
       )
+    )
+    .addSubcommandGroup(g => g
+      .setName('antinuke')
+      .setDescription('Anti-nuke & compromised admin/bot protection (Server/Bot Owner only)')
+      .addSubcommand(s => s
+        .setName('config')
+        .setDescription('Configure Anti-Nuke threshold, punishment & alert logging')
+        .addBooleanOption(o => o.setName('enabled').setDescription('Enable or disable Anti-Nuke protection'))
+        .addIntegerOption(o => o.setName('threshold').setDescription('Max destructive actions within window before trigger (2-20, default 3)').setMinValue(2).setMaxValue(20))
+        .addIntegerOption(o => o.setName('window_sec').setDescription('Detection window in seconds (5-120, default 15)').setMinValue(5).setMaxValue(120))
+        .addStringOption(o => o.setName('punishment').setDescription('Action taken against rogue admin/bot').addChoices(
+          { name: 'Strip Dangerous Roles (Default — kicks/bans rogue bots)', value: 'strip' },
+          { name: 'Ban Actor', value: 'ban' },
+          { name: 'Kick Actor', value: 'kick' },
+          { name: 'Jail Actor', value: 'jail' },
+        ))
+        .addChannelOption(o => o.setName('log_channel').setDescription('Dedicated Anti-Nuke alert channel (defaults to Actions Log)').addChannelTypes(...TEXT_CH))
+        .addBooleanOption(o => o.setName('dm_owner').setDescription('DM the server owner when Anti-Nuke triggers (default True)'))
+      )
+      .addSubcommand(s => s
+        .setName('whitelist')
+        .setDescription('Whitelist or unwhitelist a trusted admin, bot, or role from Anti-Nuke')
+        .addStringOption(o => o.setName('action').setDescription('Action').setRequired(true).addChoices(
+          { name: 'Add', value: 'add' },
+          { name: 'Remove', value: 'remove' },
+          { name: 'List', value: 'list' },
+          { name: 'Clear All', value: 'clear' },
+        ))
+        .addUserOption(o => o.setName('user').setDescription('Trusted admin or bot'))
+        .addRoleOption(o => o.setName('role').setDescription('Trusted role'))
+      )
+      .addSubcommand(s => s
+        .setName('status')
+        .setDescription('View current Anti-Nuke protection settings & whitelist')
+      )
+    )
+    .addSubcommandGroup(g => g
+      .setName('antiraid')
+      .setDescription('Bleed-style Anti-Raid mass-join & account-age protection (Admin+)')
+      .addSubcommand(s => s
+        .setName('status')
+        .setDescription('View current Anti-Raid settings, raid state & whitelist')
+      )
+      .addSubcommand(s => s
+        .setName('state')
+        .setDescription('Manually turn Raid Mode on or off (can lock public channels or auto-kick/ban joins)')
+        .addBooleanOption(o => o.setName('active').setDescription('True = enable Raid Mode now, False = lift Raid Mode').setRequired(true))
+        .addStringOption(o => o.setName('action').setDescription('Action while Raid Mode is active').addChoices(
+          { name: 'Kick New Joins', value: 'kick' },
+          { name: 'Ban New Joins', value: 'ban' },
+          { name: 'Lockdown Public Channels', value: 'lockdown' },
+        ))
+        .addStringOption(o => o.setName('duration').setDescription('Auto-expire duration (e.g. 5m, 30m — omit for manual lift)'))
+      )
+      .addSubcommand(s => s
+        .setName('config')
+        .setDescription('Configure mass-join threshold, punishment, account age gate & alert log')
+        .addBooleanOption(o => o.setName('enabled').setDescription('Enable or disable automatic Anti-Raid detection'))
+        .addIntegerOption(o => o.setName('threshold').setDescription('Joins within window before triggering raid mode (3-50, default 8)').setMinValue(3).setMaxValue(50))
+        .addIntegerOption(o => o.setName('window_seconds').setDescription('Join burst window in seconds (3-120, default 10)').setMinValue(3).setMaxValue(120))
+        .addStringOption(o => o.setName('punishment').setDescription('Action when mass-join raid triggers').addChoices(
+          { name: 'Kick Raiders (Default)', value: 'kick' },
+          { name: 'Ban Raiders', value: 'ban' },
+          { name: 'Lockdown Public Channels', value: 'lockdown' },
+        ))
+        .addStringOption(o => o.setName('raid_duration').setDescription('How long auto-raid mode stays active (e.g. 3m, 10m)'))
+        .addIntegerOption(o => o.setName('min_account_age_days').setDescription('Minimum Discord account age in days (0 = off)').setMinValue(0).setMaxValue(365))
+        .addStringOption(o => o.setName('age_action').setDescription('Action on accounts below min age').addChoices(
+          { name: 'Kick', value: 'kick' },
+          { name: 'Ban', value: 'ban' },
+        ))
+        .addBooleanOption(o => o.setName('kick_no_avatar').setDescription('Action incoming joins that have the default avatar'))
+        .addBooleanOption(o => o.setName('dm_owner').setDescription('DM server owner on Anti-Raid triggers'))
+        .addChannelOption(o => o.setName('log_channel').setDescription('Dedicated Anti-Raid alert channel').addChannelTypes(...TEXT_CH))
+      )
+      .addSubcommand(s => s
+        .setName('whitelist')
+        .setDescription('Exempt or unexempt a user/bot ID from Anti-Raid')
+        .addStringOption(o => o.setName('mode').setDescription('Action').setRequired(true).addChoices(
+          { name: 'Add', value: 'add' },
+          { name: 'Remove', value: 'remove' },
+          { name: 'Clear All', value: 'clear' },
+        ))
+        .addUserOption(o => o.setName('user').setDescription('User or bot to whitelist'))
+      )
     );
 
   attachModAndLogSetupGroups(setup);
 
   const help = new SlashCommandBuilder()
     .setName('help')
-    .setDescription(`View ${BOT_NAME} commands`);
-
-  const ahelp = new SlashCommandBuilder()
-    .setName('ahelp')
-    .setDescription('View staff & admin command menu')
+    .setDescription(`View ${BOT_NAME} staff & moderation command menu`)
     .addStringOption(o => o.setName('category').setDescription('Jump to category').addChoices(
       { name: 'Moderation', value: 'moderation' },
       { name: 'Channels & Roles', value: 'channels' },
       { name: 'Say & Templates', value: 'templates' },
-      { name: 'Setup & Leveling', value: 'setup' },
+      { name: 'Setup', value: 'setup' },
     ));
 
   const say = new SlashCommandBuilder()
@@ -434,128 +528,156 @@ function buildSlashCommands() {
       .addStringOption(o => o.setName('command').setDescription('Command key (omit to clear all)').setAutocomplete(true))
     );
 
-  const stickyCmd = new SlashCommandBuilder()
-    .setName('sticky')
-    .setDescription('Manage debounced sticky messages that stay at the bottom of a channel (Staff+)')
-    .addSubcommand(s => s
-      .setName('set')
-      .setDescription('Set or replace the sticky message in a channel (omit message & file for modal)')
-      .addStringOption(o => o.setName('message').setDescription('Sticky text or inline JSON (omit to open modal)').setMaxLength(2000))
-      .addAttachmentOption(o => o.setName('file').setDescription('Or upload a .json embed / V2 file'))
-      .addStringOption(o => o.setName('title').setDescription('Optional header title').setMaxLength(120))
-      .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
-      .addIntegerOption(o => o.setName('delay').setDescription('Seconds to wait after last message before reposting (3-120, default 5)').setMinValue(3).setMaxValue(120))
-      .addBooleanOption(o => o.setName('plain_text').setDescription('Send as plain text instead of a V2 container card'))
-    )
-    .addSubcommand(s => s
-      .setName('remove')
-      .setDescription('Remove sticky message from a channel')
-      .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
-    )
-    .addSubcommand(s => s
-      .setName('pause')
-      .setDescription('Temporarily pause reposting a channel\'s sticky message')
-      .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
-    )
-    .addSubcommand(s => s
-      .setName('resume')
-      .setDescription('Resume & immediately repost a paused sticky message')
-      .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
-    )
-    .addSubcommand(s => s
-      .setName('list')
-      .setDescription('List all configured sticky messages across the server')
-    );
-
-  const reactionRoleCmd = new SlashCommandBuilder()
-    .setName('reactionrole')
-    .setDescription('Manage emoji reaction roles and plain V2 button/dropdown role panels (Staff+)')
+  const filterCmd = new SlashCommandBuilder()
+    .setName('filter')
+    .setDescription('Bleed-style Auto-Filter, Scam Filters & Exemptions (Admin+)')
+    .addSubcommand(s => s.setName('status').setDescription('View active filter modules, auto-action config & exemptions'))
     .addSubcommand(s => s
       .setName('add')
-      .setDescription('Bind an emoji reaction on any message to a role')
-      .addStringOption(o => o.setName('message_id').setDescription('Target message ID or message link').setRequired(true))
-      .addStringOption(o => o.setName('emoji').setDescription('Emoji to react with').setRequired(true))
-      .addRoleOption(o => o.setName('role').setDescription('Role to grant on reaction').setRequired(true))
-      .addChannelOption(o => o.setName('channel').setDescription('Channel containing the message (optional if using link)').addChannelTypes(...TEXT_CH))
-      .addStringOption(o => o.setName('mode').setDescription('Behavior on this message').addChoices(
-        { name: 'Toggle (Multiple allowed - Default)', value: 'normal' },
-        { name: 'Unique (Only 1 role per message)', value: 'unique' },
-        { name: 'Verify / Add-Only (Unreact does not remove)', value: 'verify' },
-      ))
+      .setDescription('Add blocked word(s) or wildcard patterns (comma-separated)')
+      .addStringOption(o => o.setName('words').setDescription('Word(s) or *wildcard* separated by commas').setRequired(true).setMaxLength(1000))
     )
     .addSubcommand(s => s
       .setName('remove')
-      .setDescription('Remove emoji reaction-role binding(s) from a message')
-      .addStringOption(o => o.setName('message_id').setDescription('Target message ID or link').setRequired(true))
-      .addStringOption(o => o.setName('emoji').setDescription('Specific emoji to unbind (omit with role to clear all)'))
-      .addRoleOption(o => o.setName('role').setDescription('Specific role to unbind'))
-      .addChannelOption(o => o.setName('channel').setDescription('Channel containing the message').addChannelTypes(...TEXT_CH))
+      .setDescription('Remove word(s) from the blocked list (comma-separated)')
+      .addStringOption(o => o.setName('words').setDescription('Word(s) to remove').setRequired(true).setMaxLength(1000))
     )
+    .addSubcommand(s => s.setName('list').setDescription('List blocked words, allowed domains & allowed invites'))
+    .addSubcommand(s => s.setName('clear').setDescription('Clear all custom blocked words'))
     .addSubcommand(s => s
-      .setName('panel-create')
-      .setDescription('Create or edit a plain Components V2 role panel (buttons or dropdown)')
-      .addStringOption(o => o.setName('name').setDescription('Panel key name (e.g. pronouns, colors)').setRequired(true).setMaxLength(40))
-      .addStringOption(o => o.setName('title').setDescription('Panel heading shown in the card').setMaxLength(100))
-      .addStringOption(o => o.setName('description').setDescription('Optional intro text above the roles').setMaxLength(1000))
-      .addStringOption(o => o.setName('style').setDescription('UI control style').addChoices(
-        { name: 'Buttons (Default)', value: 'buttons' },
-        { name: 'Dropdown Select Menu', value: 'select' },
+      .setName('toggle')
+      .setDescription('Toggle Scam Filters, Words, Invites, Links, Spam, Caps, Mentions or Emojis')
+      .addStringOption(o => o.setName('module').setDescription('Filter module to toggle').setRequired(true).addChoices(
+        { name: 'Scam & Phishing Filters (Default ON)', value: 'scam' },
+        { name: 'Blocked Words', value: 'words' },
+        { name: 'Discord Invites', value: 'invites' },
+        { name: 'External Links', value: 'links' },
+        { name: 'Anti-Spam Flood', value: 'spam' },
+        { name: 'Excessive Caps', value: 'caps' },
+        { name: 'Mass Mentions', value: 'mentions' },
+        { name: 'Emoji Spam', value: 'emojis' },
+        { name: 'Master Filter Switch', value: 'master' },
+        { name: 'Ignore Staff Automatically', value: 'ignore_staff' },
+        { name: 'Send Auto-Deleting Chat Notice', value: 'notify_chat' },
       ))
-      .addStringOption(o => o.setName('mode').setDescription('Selection mode').addChoices(
-        { name: 'Toggle (Multiple allowed)', value: 'toggle' },
-        { name: 'Unique (Only 1 role at a time)', value: 'unique' },
-        { name: 'Verify / Claim-Only', value: 'verify' },
+      .addBooleanOption(o => o.setName('enabled').setDescription('Explicit On/Off (omit to flip)'))
+    )
+    .addSubcommand(s => s
+      .setName('config')
+      .setDescription('Configure auto-punishment action, repeat strikes & thresholds')
+      .addStringOption(o => o.setName('action').setDescription('Immediate action on violation').addChoices(
+        { name: 'Delete Only (Default)', value: 'delete' },
+        { name: 'Delete + Warn Case', value: 'warn' },
+        { name: 'Delete + Timeout Mute', value: 'mute' },
+        { name: 'Delete + Jail', value: 'jail' },
+        { name: 'Delete + Kick', value: 'kick' },
+        { name: 'Delete + Ban', value: 'ban' },
       ))
+      .addStringOption(o => o.setName('mute_duration').setDescription('Timeout duration when action/escalation is mute (e.g. 10m, 1h)'))
+      .addIntegerOption(o => o.setName('strikes').setDescription('Violations within 15m before escalation (0 = off, default 3)').setMinValue(0).setMaxValue(20))
+      .addStringOption(o => o.setName('strike_action').setDescription('Escalated punishment when strike threshold hits').addChoices(
+        { name: 'Warn', value: 'warn' },
+        { name: 'Timeout Mute (Default)', value: 'mute' },
+        { name: 'Jail', value: 'jail' },
+        { name: 'Kick', value: 'kick' },
+        { name: 'Ban', value: 'ban' },
+      ))
+      .addIntegerOption(o => o.setName('spam_count').setDescription('Messages in spam window before flood trigger (3-30, default 5)').setMinValue(3).setMaxValue(30))
+      .addIntegerOption(o => o.setName('spam_window_seconds').setDescription('Spam flood detection window in seconds (2-60, default 5)').setMinValue(2).setMaxValue(60))
+      .addIntegerOption(o => o.setName('caps_percent').setDescription('Uppercase percentage threshold (40-100, default 70)').setMinValue(40).setMaxValue(100))
+      .addIntegerOption(o => o.setName('mentions_limit').setDescription('Max user/role mentions per message (2-50, default 5)').setMinValue(2).setMaxValue(50))
+      .addIntegerOption(o => o.setName('emojis_limit').setDescription('Max emojis per message (3-50, default 8)').setMinValue(3).setMaxValue(50))
     )
     .addSubcommand(s => s
-      .setName('panel-add')
-      .setDescription('Add a role button/option to a role panel (auto-updates posted panel)')
-      .addStringOption(o => o.setName('name').setDescription('Panel key').setRequired(true).setAutocomplete(true))
-      .addRoleOption(o => o.setName('role').setDescription('Role to add').setRequired(true))
-      .addStringOption(o => o.setName('label').setDescription('Custom button/option text (defaults to role name)').setMaxLength(80))
-      .addStringOption(o => o.setName('emoji').setDescription('Optional emoji on button/option'))
+      .setName('exempt')
+      .setDescription('Ignore or unignore a Role, User, or Channel from filters')
+      .addStringOption(o => o.setName('mode').setDescription('Action').setRequired(true).addChoices(
+        { name: 'Add Exemption', value: 'add' },
+        { name: 'Remove Exemption', value: 'remove' },
+        { name: 'View Status & Exemptions', value: 'list' },
+        { name: 'Clear All Exemptions', value: 'clear' },
+      ))
+      .addRoleOption(o => o.setName('role').setDescription('Role to exempt from filters'))
+      .addUserOption(o => o.setName('user').setDescription('User to exempt from filters'))
+      .addChannelOption(o => o.setName('channel').setDescription('Channel to exempt from filters').addChannelTypes(...TEXT_CH))
     )
     .addSubcommand(s => s
-      .setName('panel-remove')
-      .setDescription('Remove a role from a role panel (auto-updates posted panel)')
-      .addStringOption(o => o.setName('name').setDescription('Panel key').setRequired(true).setAutocomplete(true))
-      .addRoleOption(o => o.setName('role').setDescription('Role to remove').setRequired(true))
+      .setName('allow')
+      .setDescription('Whitelist a domain (when link filter is on) or invite code (when invite filter is on)')
+      .addStringOption(o => o.setName('type').setDescription('Whitelist category').setRequired(true).addChoices(
+        { name: 'Domain (e.g. youtube.com)', value: 'domain' },
+        { name: 'Invite Code (e.g. zuko)', value: 'invite' },
+      ))
+      .addStringOption(o => o.setName('mode').setDescription('Action').setRequired(true).addChoices(
+        { name: 'Add', value: 'add' },
+        { name: 'Remove', value: 'remove' },
+        { name: 'Clear All', value: 'clear' },
+      ))
+      .addStringOption(o => o.setName('value').setDescription('Domain name or invite code'))
+    );
+
+  const fakePermCmd = new SlashCommandBuilder()
+    .setName('fakeperm')
+    .setDescription('Manage Bleed-style bot-only Fake Permissions for roles/users (Owner only)')
+    .addSubcommand(s => s
+      .setName('add')
+      .setDescription('Grant one or more fake permissions to a role or user')
+      .addStringOption(o => o.setName('permissions').setDescription('Permission key(s) e.g. ban_members, jail, bypass_filter').setRequired(true).setAutocomplete(true))
+      .addRoleOption(o => o.setName('role').setDescription('Target role'))
+      .addUserOption(o => o.setName('user').setDescription('Or target user'))
     )
     .addSubcommand(s => s
-      .setName('panel-post')
-      .setDescription('Post (or refresh) a V2 role panel in a channel')
-      .addStringOption(o => o.setName('name').setDescription('Panel key').setRequired(true).setAutocomplete(true))
-      .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
+      .setName('remove')
+      .setDescription('Revoke fake permission(s) from a role or user')
+      .addStringOption(o => o.setName('permissions').setDescription('Permission key(s) to revoke').setRequired(true).setAutocomplete(true))
+      .addRoleOption(o => o.setName('role').setDescription('Target role'))
+      .addUserOption(o => o.setName('user').setDescription('Or target user'))
     )
     .addSubcommand(s => s
       .setName('list')
-      .setDescription('List all emoji reaction-role messages and V2 role panels')
+      .setDescription('View configured fake permissions')
+      .addRoleOption(o => o.setName('role').setDescription('Optional role filter'))
+      .addUserOption(o => o.setName('user').setDescription('Optional user filter'))
     )
     .addSubcommand(s => s
-      .setName('delete')
-      .setDescription('Delete a saved V2 role panel or clear a reaction-role message')
-      .addStringOption(o => o.setName('target').setDescription('Panel name or reaction message ID').setRequired(true).setAutocomplete(true))
+      .setName('clear')
+      .setDescription('Remove all fake permissions from a role or user')
+      .addRoleOption(o => o.setName('role').setDescription('Target role'))
+      .addUserOption(o => o.setName('user').setDescription('Or target user'))
+    )
+    .addSubcommand(s => s
+      .setName('perms')
+      .setDescription('List all available fake permission keys and what they unlock')
     );
 
-  return [
-    help, ahelp, setup, say, template, whois, levelCmd, stickyCmd, reactionRoleCmd, messageScan, ignore, accessCmd,
+  const list = [
+    help, setup, filterCmd, fakePermCmd, say, template, whois,
+    ...(levelEnabled ? [levelCmd] : []),
+    messageScan, ignore, accessCmd,
     ...buildModSlashCommands(),
-  ].map(c => c.toJSON());
+  ];
+  return list.map(c => c.toJSON());
+}
+
+async function syncGuildSlashCommands(guild, client = null) {
+  const c = client || guild?.client;
+  const token = process.env.BOT_TOKEN;
+  if (!token || !c?.user?.id || !guild?.id) return false;
+  const rest = new REST({ version: '10' }).setToken(token);
+  const body = buildSlashCommands(DB.getConfig(guild.id));
+  try {
+    await rest.put(Routes.applicationGuildCommands(c.user.id, guild.id), { body });
+    logInfo('SLASH', `Synced ${body.length} commands in ${guild.name} (${guild.id})`);
+    return true;
+  } catch (err) {
+    logError('SLASH', `Failed syncing commands in ${guild.name || guild.id}`, err);
+    return false;
+  }
 }
 
 async function registerSlashCommands(client) {
-  const token = process.env.BOT_TOKEN;
-  if (!token || !client.user?.id) return;
-  const rest = new REST({ version: '10' }).setToken(token);
-  const body = buildSlashCommands();
-
   for (const guild of client.guilds.cache.values()) {
-    try {
-      await rest.put(Routes.applicationGuildCommands(client.user.id, guild.id), { body });
-      logInfo('SLASH', `Registered ${body.length} commands in ${guild.name} (${guild.id})`);
-    } catch (err) {
-      logError('SLASH', `Failed registering commands in ${guild.name || guild.id}`, err);
-    }
+    await syncGuildSlashCommands(guild, client);
   }
 }
 
@@ -583,7 +705,91 @@ async function handleSetupSlash(interaction) {
   }
 
   if (!isOwnerOrAdmin(interaction.member)) {
-    return replyV2(interaction, v2Notice(`${cross}   only admins or the bot owner can change setup.`), { ephemeral: true });
+    return replyV2(interaction, v2Notice(`${cross}   only admins or the bot owner can change config.`), { ephemeral: true });
+  }
+
+  if (group === 'antinuke') {
+    if (!isOwner(interaction.user.id) && interaction.user.id !== interaction.guild.ownerId) {
+      return replyV2(interaction, v2Notice(`${cross}   only the **server owner** or **bot owner** can manage Anti-Nuke security.`), { ephemeral: true });
+    }
+
+    if (sub === 'status') {
+      const s = getAntiNukeSettings(cfg);
+      const wlUsers = s.whitelistIds.length ? s.whitelistIds.map(id => `<@${id}>`).join(' ') : '*none*';
+      const wlRoles = s.whitelistRoles.length ? s.whitelistRoles.map(id => `<@&${id}>`).join(' ') : '*none*';
+      return replyV2(interaction, v2Panel({
+        title: `${getEmoji(cfg, 'modShield')}   **anti-nuke protection**`,
+        body:
+          `**status**  ·  ${s.enabled ? `${check} active` : `${cross} disabled`}\n` +
+          `**trigger**  ·  \`${s.threshold}\` actions in \`${Math.round(s.windowMs / 1000)}s\` *(mass ban, mass kick, role del, channel del)*\n` +
+          `**punishment**  ·  **${s.punishment}**  |  **dm owner**  ·  \`${s.dmOwner ? 'yes' : 'no'}\`\n` +
+          `**alert channel**  ·  ${s.logChannelId ? `<#${s.logChannelId}>` : '*actions log not set*'}\n\n` +
+          `**whitelisted users/bots**  ·  ${wlUsers}\n` +
+          `**whitelisted roles**  ·  ${wlRoles}`,
+        footer: 'server owner & bot owner are always exempt · drag Zuko role above admin bots',
+        accentColor: getEmbedColor(cfg),
+      }), { ephemeral: true, allowedMentions: { parse: [] } });
+    }
+
+    if (sub === 'config') {
+      const enabled = interaction.options.getBoolean('enabled');
+      const threshold = interaction.options.getInteger('threshold');
+      const windowSec = interaction.options.getInteger('window_sec');
+      const punishment = interaction.options.getString('punishment');
+      const logCh = interaction.options.getChannel('log_channel');
+      const dmOwner = interaction.options.getBoolean('dm_owner');
+
+      if (enabled !== null) DB.setConfigField(gid, 'antinuke_enabled', enabled);
+      if (threshold !== null) DB.setConfigField(gid, 'antinuke_threshold', threshold);
+      if (windowSec !== null) DB.setConfigField(gid, 'antinuke_window_ms', windowSec * 1000);
+      if (punishment) DB.setConfigField(gid, 'antinuke_punishment', punishment);
+      if (logCh) DB.setConfigField(gid, 'antinuke_log_channel_id', logCh.id);
+      if (dmOwner !== null) DB.setConfigField(gid, 'antinuke_dm_owner', dmOwner);
+
+      const s = getAntiNukeSettings(DB.getConfig(gid));
+      return replyV2(interaction, v2Notice(
+        `${check}   anti-nuke updated  ·  **${s.enabled ? 'active' : 'disabled'}** | \`${s.threshold}\` actions / \`${Math.round(s.windowMs / 1000)}s\` | punishment **${s.punishment}**`
+      ), { ephemeral: true });
+    }
+
+    if (sub === 'whitelist') {
+      const action = interaction.options.getString('action', true);
+      const user = interaction.options.getUser('user');
+      const role = interaction.options.getRole('role');
+      const curUsers = Array.isArray(cfg?.antinuke_whitelist_ids) ? [...cfg.antinuke_whitelist_ids] : [];
+      const curRoles = Array.isArray(cfg?.antinuke_whitelist_roles) ? [...cfg.antinuke_whitelist_roles] : [];
+
+      if (action === 'list') {
+        return replyV2(interaction, v2Notice(
+          `${getEmoji(cfg, 'modShield')}   **users/bots**  ·  ${curUsers.length ? curUsers.map(id => `<@${id}>`).join(' ') : '*none*'}\n` +
+          `**roles**  ·  ${curRoles.length ? curRoles.map(id => `<@&${id}>`).join(' ') : '*none*'}`
+        ), { ephemeral: true, allowedMentions: { parse: [] } });
+      }
+      if (action === 'clear') {
+        DB.setConfigField(gid, 'antinuke_whitelist_ids', []);
+        DB.setConfigField(gid, 'antinuke_whitelist_roles', []);
+        return replyV2(interaction, v2Notice(`${check}   cleared all Anti-Nuke whitelist entries.`), { ephemeral: true });
+      }
+      if (!user && !role) {
+        return replyV2(interaction, v2Notice(`${cross}   pick a \`user\` (or bot) or \`role\`.`), { ephemeral: true });
+      }
+      const notes = [];
+      if (user) {
+        const nextU = action === 'add' ? [...new Set([...curUsers, user.id])] : curUsers.filter(id => id !== user.id);
+        DB.setConfigField(gid, 'antinuke_whitelist_ids', nextU);
+        notes.push(`${action === 'add' ? 'whitelisted' : 'removed'} <@${user.id}>`);
+      }
+      if (role && role.id !== gid) {
+        const nextR = action === 'add' ? [...new Set([...curRoles, role.id])] : curRoles.filter(id => id !== role.id);
+        DB.setConfigField(gid, 'antinuke_whitelist_roles', nextR);
+        notes.push(`${action === 'add' ? 'whitelisted' : 'removed'} <@&${role.id}>`);
+      }
+      return replyV2(interaction, v2Notice(`${check}   ${notes.join(' · ')}.`), { ephemeral: true, allowedMentions: { parse: [] } });
+    }
+  }
+
+  if (group === 'antiraid') {
+    return handleAntiRaidSlash(interaction);
   }
 
   if (group === 'mod' || group === 'logs' || group === 'admin') {
@@ -591,6 +797,18 @@ async function handleSetupSlash(interaction) {
   }
 
   if (group === 'welcome') {
+    if (sub === 'toggle') {
+      const curEnabled = cfg?.welcome_enabled !== false;
+      const opt = interaction.options.getBoolean('enabled');
+      const nextEnabled = opt !== null ? opt : !curEnabled;
+      DB.setConfigField(gid, 'welcome_enabled', nextEnabled);
+      return replyV2(interaction, v2Notice(
+        nextEnabled
+          ? `${check}   **welcome system enabled** — member welcomes and \`/help\` welcome entries are active.`
+          : `${check}   **welcome system disabled** — stopped welcomes and hid \`/conf welcome\` from \`/help\`.`
+      ));
+    }
+
     if (sub === 'channel') {
       const clear = interaction.options.getBoolean('clear');
       const ch = interaction.options.getChannel('channel');
@@ -637,7 +855,7 @@ async function handleSetupSlash(interaction) {
         const missing = currentSpec ? getMissingWelcomeAttachments(currentSpec, savedAttachments) : [];
         const extra = missing.length
           ? `\n${getEmoji(cfg, 'modWarn')}   still missing: ${missing.map(m => `\`attachment://${m}\``).join(', ')}`
-          : '\n-# run `/setup welcome test` to preview';
+          : '\n-# run `/conf welcome test` to preview';
         return replyV2(interaction, v2Notice(
           `${check}   attached \`${imageAtt.name}\` for welcome messages.${extra}`
         ), { ephemeral: true });
@@ -659,8 +877,8 @@ async function handleSetupSlash(interaction) {
       DB.setConfigField(gid, 'welcome_custom_json', parsed.spec);
       const missing = getMissingWelcomeAttachments(parsed.spec, savedAttachments);
       const missingNote = missing.length
-        ? `\n\n${getEmoji(cfg, 'modWarn')}   **missing attachment file${missing.length > 1 ? 's' : ''}:** ${missing.map(m => `\`attachment://${m}\``).join(', ')}\n-# discohook \`blob:\` links cannot be fetched — attach the file with \`/setup welcome set-json image:<file>\` or use an \`https://\` image link`
-        : `\n-# preview anytime with \`/setup welcome test\``;
+        ? `\n\n${getEmoji(cfg, 'modWarn')}   **missing attachment file${missing.length > 1 ? 's' : ''}:** ${missing.map(m => `\`attachment://${m}\``).join(', ')}\n-# discohook \`blob:\` links cannot be fetched — attach the file with \`/conf welcome set-json image:<file>\` or use an \`https://\` image link`
+        : `\n-# preview anytime with \`/conf welcome test\``;
       return replyV2(interaction, v2Notice(
         `${check}   saved custom **${parsed.spec.mode}** welcome JSON.${missingNote}`
       ), { ephemeral: true });
@@ -710,7 +928,7 @@ async function handleSetupSlash(interaction) {
       if (missing.length) {
         return replyV2(interaction, v2Notice(
           `${cross}   JSON references missing local file${missing.length > 1 ? 's' : ''}: ${missing.map(m => `\`attachment://${m}\``).join(', ')}\n` +
-          `-# discohook \`blob:\` links only live in your browser — upload it with \`/setup welcome set-json image:<file>\` or swap \`attachment://...\` for a direct \`https://\` link`
+          `-# discohook \`blob:\` links only live in your browser — upload it with \`/conf welcome set-json image:<file>\` or swap \`attachment://...\` for a direct \`https://\` link`
         ), { ephemeral: true });
       }
       const payload = buildWelcomePayload(interaction.guild, interaction.member, { isTest: true });
@@ -734,7 +952,7 @@ async function handleSetupSlash(interaction) {
     if (sub === 'list') {
       const roleLines = currentRoles.length
         ? currentRoles.map(id => `· <@&${id}>`).join('\n')
-        : '*none configured — add one with `/setup joinrole add`.*';
+        : '*none configured — add one with `/conf joinrole add`.*';
       return replyV2(interaction, v2Panel({
         title: `${getEmoji(cfg, 'modShield')}   **auto join roles**`,
         body:
@@ -820,6 +1038,20 @@ async function handleSetupSlash(interaction) {
     return replyV2(interaction, v2Notice(`${check}   updated general embed color across ${BOT_NAME} to \`${formatHexColor(parsed)}\`.`));
   }
 
+  if (!group && sub === 'leveling') {
+    const curEnabled = cfg?.level_enabled !== false;
+    const opt = interaction.options.getBoolean('enabled');
+    const nextEnabled = opt !== null ? opt : !curEnabled;
+    await interaction.deferReply({ ephemeral: true });
+    DB.setConfigField(gid, 'level_enabled', nextEnabled);
+    await syncGuildSlashCommands(interaction.guild, interaction.client);
+    return replyV2(interaction, v2Notice(
+      nextEnabled
+        ? `${check}   **leveling enabled** — \`/level\`, help entries & profile level lines are now visible.`
+        : `${check}   **leveling disabled** — removed \`/level\` slash command and hid level from \`/help\` & embeds.`
+    ), { ephemeral: true });
+  }
+
   if (!group && sub === 'status') {
     const nextStatus = interaction.options.getString('status');
     const nextType   = interaction.options.getString('type');
@@ -877,14 +1109,14 @@ async function handleSetupSlash(interaction) {
       return replyV2(interaction, v2Panel({
         title: `${getEmoji(cfg, 'sparkle')}   **emoji slots**`,
         body: lines,
-        footer: 'use /setup emojis sync after uploading to Developer Portal, or /setup emojis set',
+        footer: 'use /conf emojis sync after uploading to Developer Portal, or /conf emojis set',
         accentColor: getEmbedColor(cfg),
       }), { ephemeral: true });
     }
 
     const slot = interaction.options.getString('slot', true).trim();
     if (!(slot in EMOJIS)) {
-      return replyV2(interaction, v2Notice(`${cross}   unknown emoji slot \`${slot}\` — run \`/setup emojis list\`.`), { ephemeral: true });
+      return replyV2(interaction, v2Notice(`${cross}   unknown emoji slot \`${slot}\` — run \`/conf emojis list\`.`), { ephemeral: true });
     }
 
     if (sub === 'reset') {
@@ -903,7 +1135,6 @@ async function handleSetupSlash(interaction) {
 async function handleSlashInteraction(client, interaction) {
   if (interaction.isAutocomplete()) {
     if (interaction.commandName === 'template' && handleTemplateAutocomplete(interaction)) return;
-    if (interaction.commandName === 'reactionrole' && handleReactionRoleAutocomplete(interaction)) return;
     const focused = interaction.options.getFocused(true);
     if (interaction.commandName === 'access' && focused?.name === 'command') {
       const q = String(focused.value || '').toLowerCase();
@@ -921,7 +1152,10 @@ async function handleSlashInteraction(client, interaction) {
         .map(k => ({ name: k, value: k }));
       return interaction.respond(matches).catch(() => {});
     }
-    if (interaction.commandName === 'setup' && focused?.name === 'section') {
+    if (interaction.commandName === 'fakeperm' && focused?.name === 'permissions') {
+      return interaction.respond(getFakePermAutocompleteChoices(focused.value)).catch(() => {});
+    }
+    if (interaction.commandName === 'conf' && focused?.name === 'section') {
       const q = String(focused.value || '').toLowerCase();
       const matches = VIEW_CATEGORIES
         .filter(c => c.id.includes(q) || c.label.toLowerCase().includes(q) || c.summary.toLowerCase().includes(q))
@@ -934,7 +1168,6 @@ async function handleSlashInteraction(client, interaction) {
 
   if (interaction.isModalSubmit()) {
     if (interaction.customId === 'welcome:modal:json') return handleWelcomeModalSubmit(interaction);
-    if (interaction.customId?.startsWith('sticky:modal:')) return handleStickyModalSubmit(interaction);
     if (interaction.customId?.startsWith('tpl:modal:')) return handleTemplateModalSubmit(interaction);
     if (interaction.customId?.startsWith('mod_app:')) return handleModAppealInteraction(client, interaction);
     return;
@@ -944,16 +1177,11 @@ async function handleSlashInteraction(client, interaction) {
     if (interaction.customId === 'welcome_ping' || interaction.customId === 'p_364463715065532423') {
       return handleWelcomeQuickPingButton(interaction);
     }
-    if (interaction.customId.startsWith('rr:btn:')) return handleReactionRoleInteraction(interaction);
     if (interaction.customId.startsWith('modprem:')) return handleModPremiumButton(interaction);
     if (interaction.customId.startsWith('modact:toggle:')) return handleStaffActionToggleButton(interaction);
     if (interaction.customId.startsWith('mod_app:')) return handleModAppealInteraction(client, interaction);
     if (interaction.customId.startsWith('msgscan:')) return handleMessageScanButton(interaction);
     return;
-  }
-
-  if (interaction.isStringSelectMenu?.() && interaction.customId?.startsWith('rr:sel:')) {
-    return handleReactionRoleInteraction(interaction);
   }
 
   if (!interaction.isChatInputCommand() || !interaction.guild) return;
@@ -971,18 +1199,23 @@ async function handleSlashInteraction(client, interaction) {
   if (await handleModSlash(client, interaction)) return;
 
   if (cmd === 'help') {
-    return sendHelpMenu(interaction, interaction.user.id, client, false);
-  }
-
-  if (cmd === 'ahelp') {
-    if (!hasCommandAccess(interaction.member, cfg, 'ahelp')) {
-      return replyV2(interaction, v2Notice(`${cross}   you don't have permission to view the staff menu.`), { ephemeral: true });
+    if (!hasCommandAccess(interaction.member, cfg, 'help')) {
+      return replyV2(interaction, v2Notice(`${cross}   only staff, admins, or authorized roles can view the help menu.`), { ephemeral: true });
     }
     const category = interaction.options.getString('category') || 'moderation';
-    return sendHelpMenu(interaction, interaction.user.id, client, true, category);
+    return sendHelpMenu(interaction, interaction.user.id, client, category);
   }
 
-  if (cmd === 'setup') return handleSetupSlash(interaction);
+  if (cmd === 'conf') return handleSetupSlash(interaction);
+
+  if (cmd === 'fakeperm') return handleFakePermSlash(client, interaction);
+
+  if (cmd === 'filter') {
+    if (!isOwnerOrAdmin(interaction.member) && !hasFakePermission(interaction.member, cfg, 'Administrator')) {
+      return replyV2(interaction, v2Notice(`${cross}   only admins or the server owner can manage auto-filters.`), { ephemeral: true });
+    }
+    return handleFilterSlash(interaction);
+  }
 
   if (cmd === 'say') {
     if (!hasCommandAccess(interaction.member, cfg, 'say')) return replyNoModPerms(interaction, cfg);
@@ -1016,6 +1249,9 @@ async function handleSlashInteraction(client, interaction) {
   }
 
   if (cmd === 'level') {
+    if (cfg?.level_enabled === false) {
+      return replyV2(interaction, v2Notice(`${cross}   leveling is currently disabled on this server.`), { ephemeral: true });
+    }
     const sub = interaction.options.getSubcommand(true);
     if (sub === 'view') {
       const targetUser = interaction.options.getUser('user') || interaction.user;
@@ -1097,7 +1333,11 @@ async function handleSlashInteraction(client, interaction) {
       const doSync = interaction.options.getBoolean('sync');
       const notes = [];
 
-      if (enabled !== null) { DB.setConfigField(gid, 'level_enabled', enabled); notes.push(`· **leveling**  —  ${enabled ? 'enabled' : 'paused'}`); }
+      if (enabled !== null) {
+        DB.setConfigField(gid, 'level_enabled', enabled);
+        await syncGuildSlashCommands(interaction.guild, interaction.client);
+        notes.push(`· **leveling**  —  ${enabled ? 'enabled' : 'disabled (hidden from slash, help & embeds)'}`);
+      }
       if (voiceEnabled !== null) { DB.setConfigField(gid, 'level_voice_enabled', voiceEnabled); notes.push(`· **voice leveling**  —  ${voiceEnabled ? 'enabled' : 'paused'}`); }
       if (cd !== null) { DB.setConfigField(gid, 'level_cooldown_ms', cd * 1000); notes.push(`· **cooldown**  —  \`${cd}s\``); }
       if (msgXp !== null) { DB.setConfigField(gid, 'level_msg_xp', msgXp); notes.push(`· **message xp**  —  \`${msgXp} xp\``); }
@@ -1170,10 +1410,6 @@ async function handleSlashInteraction(client, interaction) {
       ), { ephemeral: true, allowedMentions: { parse: [] } });
     }
   }
-
-  if (cmd === 'sticky') return handleStickySlash(interaction);
-
-  if (cmd === 'reactionrole') return handleReactionRoleSlash(interaction);
 
   if (cmd === 'message-scan') {
     if (!isOwnerOrAdmin(interaction.member)) {
@@ -1291,6 +1527,8 @@ async function handleSlashInteraction(client, interaction) {
 
 module.exports = {
   syncApplicationEmojis,
+  buildSlashCommands,
+  syncGuildSlashCommands,
   registerSlashCommands,
   handleSlashInteraction,
 };

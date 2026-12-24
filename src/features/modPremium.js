@@ -460,7 +460,7 @@ async function ensureJailSetup(guild) {
   const me = guild.members.me;
   if (!jailRole) {
     if (!me?.permissions?.has(P.ManageRoles)) {
-      return { error: 'set a jail role with `/setup mod jail-role` or grant me **Manage Roles** to auto-create one.' };
+      return { error: 'set a jail role with `/conf mod jail-role` or grant me **Manage Roles** to auto-create one.' };
     }
     jailRole = await guild.roles.create({
       name: 'Jailed',
@@ -661,7 +661,6 @@ async function executeChannelNuke(guild, modMember, channel, reason = 'Channel n
   if (!channel?.clone) return { ok: false, error: 'this channel cannot be nuked.' };
 
   const oldId = channel.id;
-  const stickyRec = DB.getSticky(guild.id, oldId);
 
   const cloned = await channel.clone({
     reason: `Channel nuked by ${modMember.user.tag}: ${reason}`,
@@ -672,11 +671,7 @@ async function executeChannelNuke(guild, modMember, channel, reason = 'Channel n
 
   await cloned.setPosition(channel.position).catch(() => {});
 
-  // Preserve sticky & configured references pointing to the old channel
-  if (stickyRec) {
-    DB.deleteSticky(guild.id, oldId);
-    DB.setSticky(guild.id, cloned.id, { ...stickyRec, last_message_id: null });
-  }
+  // Preserve configured references pointing to the old channel
   const channelFields = [
     'welcome_channel_id', 'level_channel_id', 'mod_appeal_channel_id', 'mod_jail_channel_id',
     'logs_actions_channel_id', 'logs_messages_channel_id', 'logs_roles_channel_id',

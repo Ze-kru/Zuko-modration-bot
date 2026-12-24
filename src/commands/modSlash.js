@@ -4,7 +4,7 @@ const {
   SlashCommandBuilder, ChannelType, PermissionFlagsBits: P,
 } = require('discord.js');
 const DB = require('../../db');
-const { parseDuration, fmtDuration, getEmoji, getEmbedColor, isOwnerOrAdmin } = require('../utils');
+const { parseDuration, fmtDuration, getEmoji, getEmbedColor, isOwner, isOwnerOrAdmin } = require('../utils');
 const { v2ModPanel, v2Notice, replyV2 } = require('../v2');
 const { sendConfigView } = require('../configView');
 const {
@@ -251,7 +251,7 @@ async function handleSetupModAndLogsSlash(interaction, group, sub) {
     if (sub === 'list') {
       return replyV2(interaction, v2Notice(
         current.length
-          ? `${shield}   **zuko admin roles (${current.length})**  ·  ${current.map(id => `<@&${id}>`).join(' ')}\n-# full moderation access + \`/setup action\` permission`
+          ? `${shield}   **zuko admin roles (${current.length})**  ·  ${current.map(id => `<@&${id}>`).join(' ')}\n-# full moderation access + \`/conf action\` permission`
           : `${shield}   no custom Zuko Admin roles configured (Discord Administrators & owners still have full access).`
       ), { ephemeral: true, allowedMentions: { parse: [] } });
     }
@@ -657,7 +657,7 @@ function buildModSlashCommands() {
 
   const massban = new SlashCommandBuilder()
     .setName('massban')
-    .setDescription('Ban multiple users at once by mentions or user IDs (up to 50)')
+    .setDescription('Ban multiple users at once by mentions or user IDs (Owner / Server Owner only)')
     .addStringOption(o => o.setName('users').setDescription('Space/comma-separated @mentions or user IDs').setRequired(true))
     .addStringOption(o => o.setName('reason').setDescription('Reason for mass ban'))
     .addIntegerOption(o => o.setName('delete_messages').setDescription('Delete messages range').addChoices(...BAN_DELETE_CHOICES))
@@ -665,7 +665,7 @@ function buildModSlashCommands() {
 
   const masskick = new SlashCommandBuilder()
     .setName('masskick')
-    .setDescription('Kick multiple members at once by mentions or user IDs (up to 50)')
+    .setDescription('Kick multiple members at once by mentions or user IDs (Owner / Server Owner only)')
     .addStringOption(o => o.setName('users').setDescription('Space/comma-separated @mentions or user IDs').setRequired(true))
     .addStringOption(o => o.setName('reason').setDescription('Reason for mass kick'))
     .addBooleanOption(o => o.setName('dm_users').setDescription('Attempt to DM each member before kicking (default True)'));
@@ -813,7 +813,12 @@ async function handleModSlash(client, interaction) {
     temprole: 'temprole',
   };
 
-  if (['hardban', 'unbanall', 'strip'].includes(cmd)) {
+  if (['massban', 'masskick'].includes(cmd)) {
+    if (!isOwner(interaction.user.id) && interaction.user.id !== interaction.guild.ownerId) {
+      await replyV2(interaction, v2Notice(`${cross}   only the **server owner** or **bot owner** can run \`/${cmd}\`.`), { ephemeral: true });
+      return true;
+    }
+  } else if (['hardban', 'unbanall', 'strip'].includes(cmd)) {
     if (!isModAdmin(interaction.member, cfg)) {
       await replyNoModPerms(interaction, cfg);
       return true;

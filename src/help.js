@@ -9,20 +9,7 @@ const {
   v2Container, v2Text, v2Separator, v2Payload, replyV2,
 } = require('./v2');
 
-const PLAYER_CATEGORIES = [
-  {
-    id: 'general',
-    label: 'leveling & general',
-    emojiKey: 'crown',
-    commands: [
-      { name: `${PREFIX}help  ·  /help`, desc: 'open this command guide' },
-      { name: `/level view [@user]  ·  ${PREFIX}lvl [@user]`, desc: 'view text + 5-min vc level progress' },
-      { name: `/level leaderboard [mode]  ·  ${PREFIX}lvl lb`, desc: 'top members by level, chat, or voice' },
-    ],
-  },
-];
-
-const ADMIN_CATEGORIES = [
+const HELP_CATEGORIES = [
   {
     id: 'moderation',
     label: 'moderation',
@@ -46,7 +33,6 @@ const ADMIN_CATEGORIES = [
       { name: `/purge [has:links|images|embeds|mentions]`, desc: 'bulk delete recent messages (-purgebots, -purgelinks, -purgeimages)' },
       { name: `/nick @user [name]  ·  ${PREFIX}nick`, desc: 'change or reset member nickname' },
       { name: `/temprole add|remove|list  ·  ${PREFIX}tr`, desc: 'assign or remove temporary roles' },
-      { name: `/reactionrole add|remove|panel-create|panel-add|panel-post`, desc: 'emoji reaction roles & V2 button/dropdown role panels' },
     ],
   },
   {
@@ -58,7 +44,6 @@ const ADMIN_CATEGORIES = [
       { name: `/template create|set-json <name> [channel] [file]`, desc: 'upload embed/V2 JSON (.json file or paste) with optional set channel' },
       { name: `/template send <name> [channel]`, desc: 'post saved JSON template to its set channel (or target channel)' },
       { name: `/template set-channel · edit · preview · list · json · delete`, desc: 'manage saved JSON templates' },
-      { name: `/sticky set|remove|pause|resume|list`, desc: 'debounced sticky messages kept at bottom of channel' },
       { name: `/whois [@user]  ·  ${PREFIX}whois [@user]`, desc: 'inspect member info, roles & activity' },
     ],
   },
@@ -67,27 +52,43 @@ const ADMIN_CATEGORIES = [
     label: 'setup & leveling',
     emojiKey: 'sparkle',
     commands: [
-      { name: `/setup color <hex|reset>`, desc: 'set the single general embed color across Zuko' },
-      { name: `/setup status [status] [type] [text]`, desc: 'change bot status (online/idle/dnd) and activity text' },
-      { name: `/setup view · /setup action`, desc: 'inspect config or toggle staff mod permissions' },
-      { name: `/setup welcome ...`, desc: 'welcome channel, JSON code/file, onboarding wait & leave delete' },
-      { name: `/setup joinrole add|remove|list|clear|bots`, desc: 'auto-assign role(s) when members join the server' },
-      { name: `/setup mod ...  ·  /setup admin ...`, desc: 'configure mod, admin, mute, immune & appeal settings' },
-      { name: `/setup logs set|clear|ignore-role|ignore-user`, desc: 'configure audit & event logs' },
-      { name: `/setup emojis sync|list|set|reset`, desc: 'sync Developer Portal emojis or override slots' },
-      { name: `/level channel|config|role|reset|ignore`, desc: 'configure text + 5-min voice leveling & role rewards' },
+      { name: `/conf color <hex|reset>`, desc: 'set the single general embed color across Zuko' },
+      { name: `/conf status [status] [type] [text]`, desc: 'change bot status (online/idle/dnd) and activity text' },
+      { name: `/conf leveling [enabled]`, desc: 'enable or disable leveling, /level slash command & level display' },
+      { name: `/conf antinuke config|whitelist|status`, desc: 'compromised admin/bot protection (Server/Bot Owner only)' },
+      { name: `/conf antiraid config|state|whitelist  ·  ${PREFIX}raidmode`, desc: 'mass-join raid shield, age gate & emergency channel lockdown' },
+      { name: `/filter add|toggle|config|exempt  ·  ${PREFIX}filter`, desc: 'scam/phishing detection, words, invites, spam & role/user exemptions' },
+      { name: `/fakeperm add|remove|list|perms  ·  ${PREFIX}fakeperm`, desc: 'grant bot-only permissions to roles/users (Owner only)' },
+      { name: `/conf view · /conf action`, desc: 'inspect config or toggle staff mod permissions' },
+      { name: `/conf welcome ...`, desc: 'welcome toggle, channel, JSON code/file, onboarding wait & leave delete', requiresWelcome: true },
+      { name: `/conf joinrole add|remove|list|clear|bots`, desc: 'auto-assign role(s) when members join the server' },
+      { name: `/conf mod ...  ·  /conf admin ...`, desc: 'configure mod, admin, mute, jail, warn rules & appeals' },
+      { name: `/conf logs set|clear|ignore-role|ignore-user`, desc: 'configure audit & event logs' },
+      { name: `/conf emojis sync|list|set|reset`, desc: 'sync Developer Portal emojis or override slots' },
+      { name: `/level channel|config|role|reset|ignore`, desc: 'configure text + 5-min voice leveling & role rewards', requiresLevel: true },
       { name: `/message-scan · /access · /ignore`, desc: 'scan history, grant command access & ignore channels' },
+      { name: `${PREFIX}<cmd>  ·  @${BOT_NAME} <cmd>`, desc: 'prefix & mention trigger supported for staff/mod commands' },
     ],
   },
 ];
 
-function buildHelpComponents(guild, cfg, cats, activeId, adminMode, disabled = false) {
+function getHelpCategories(cfg) {
+  const lvlEnabled = cfg?.level_enabled !== false;
+  const welcomeEnabled = cfg?.welcome_enabled !== false;
+  return HELP_CATEGORIES.map(cat => ({
+    ...cat,
+    label: !lvlEnabled && cat.id === 'setup' ? 'setup' : cat.label,
+    commands: cat.commands.filter(c => (lvlEnabled || !c.requiresLevel) && (welcomeEnabled || !c.requiresWelcome)),
+  }));
+}
+
+function buildHelpComponents(guild, cfg, cats, activeId, disabled = false) {
   const cat = cats.find(c => c.id === activeId) || cats[0];
   const sp = getEmoji(cfg, 'sparkle');
   const body = cat.commands.map(c => `${sp}   **${c.name}**\n-# ${c.desc}`).join('\n\n');
 
   const inner = [
-    v2Text(`${getEmoji(cfg, cat.emojiKey)}   **${BOT_NAME.toLowerCase()} ${adminMode ? 'staff ' : ''}help  ·  ${cat.label}**`),
+    v2Text(`${getEmoji(cfg, cat.emojiKey)}   **${BOT_NAME.toLowerCase()} help  ·  ${cat.label}**`),
     v2Separator(false, 1),
     v2Text(body),
   ];
@@ -96,7 +97,7 @@ function buildHelpComponents(guild, cfg, cats, activeId, adminMode, disabled = f
     const row = new ActionRowBuilder().addComponents(
       ...cats.map(c => {
         const b = new ButtonBuilder()
-          .setCustomId(`zhelp:${adminMode ? 'a' : 'p'}:${c.id}`)
+          .setCustomId(`zhelp:${c.id}`)
           .setLabel(c.label)
           .setStyle(c.id === cat.id ? ButtonStyle.Primary : ButtonStyle.Secondary)
           .setDisabled(disabled);
@@ -111,13 +112,14 @@ function buildHelpComponents(guild, cfg, cats, activeId, adminMode, disabled = f
   return [v2Container(inner, getEmbedColor(cfg))];
 }
 
-async function sendHelpMenu(target, invokerId, client, adminMode = false, initialCat = 'moderation') {
+async function sendHelpMenu(target, invokerId, client, initialCat = 'moderation') {
   const gid = target.guild?.id;
   const cfg = gid ? DB.getConfig(gid) : null;
-  const cats = adminMode ? ADMIN_CATEGORIES : PLAYER_CATEGORIES;
-  let activeId = cats.some(c => c.id === initialCat) ? initialCat : cats[0].id;
+  const cats = getHelpCategories(cfg);
+  const resolvedInit = typeof initialCat === 'string' ? initialCat : 'moderation';
+  let activeId = cats.some(c => c.id === resolvedInit) ? resolvedInit : cats[0].id;
 
-  const sent = await replyV2(target, buildHelpComponents(target.guild, cfg, cats, activeId, adminMode, false), {
+  const sent = await replyV2(target, buildHelpComponents(target.guild, cfg, cats, activeId, false), {
     allowedMentions: { parse: [] },
     fetchReply: true,
     guildId: gid,
@@ -129,14 +131,18 @@ async function sendHelpMenu(target, invokerId, client, adminMode = false, initia
     if (i.user.id !== invokerId) return i.reply({ content: 'Run `/help` yourself to browse.', ephemeral: true }).catch(() => {});
     const parts = i.customId.split(':');
     if (parts[0] !== 'zhelp') return;
-    activeId = parts[2];
-    await i.update(v2Payload(buildHelpComponents(target.guild, DB.getConfig(gid), cats, activeId, adminMode, false), {
+    activeId = parts[parts.length - 1];
+    const freshCfg = gid ? DB.getConfig(gid) : null;
+    const freshCats = getHelpCategories(freshCfg);
+    await i.update(v2Payload(buildHelpComponents(target.guild, freshCfg, freshCats, activeId, false), {
       allowedMentions: { parse: [] },
       guildId: gid,
     })).catch(() => {});
   });
   collector.on('end', () => {
-    sent.edit(v2Payload(buildHelpComponents(target.guild, DB.getConfig(gid), cats, activeId, adminMode, true), {
+    const freshCfg = gid ? DB.getConfig(gid) : null;
+    const freshCats = getHelpCategories(freshCfg);
+    sent.edit(v2Payload(buildHelpComponents(target.guild, freshCfg, freshCats, activeId, true), {
       allowedMentions: { parse: [] },
       guildId: gid,
     })).catch(() => {});
@@ -144,7 +150,7 @@ async function sendHelpMenu(target, invokerId, client, adminMode = false, initia
 }
 
 module.exports = {
-  PLAYER_CATEGORIES,
-  ADMIN_CATEGORIES,
+  HELP_CATEGORIES,
+  getHelpCategories,
   sendHelpMenu,
 };

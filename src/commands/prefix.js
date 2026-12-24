@@ -20,38 +20,48 @@ const {
 const {
   syncGuildLevelsFromMessageStats, handleLevelCardReply, handleLevelLeaderboardReply,
 } = require('../features/leveling');
+const { handleAntiRaidPrefix } = require('../features/antiRaid');
+const { handleFilterPrefix } = require('../features/filters');
+const { handleFakePermPrefix } = require('../features/fakePerms');
 
-async function handlePrefixCommand(client, message, cfg) {
-  if (!message.content.startsWith(PREFIX)) return;
+function parseTargetArgId(arg) {
+  const m = String(arg || '').trim().match(/^<@!?(\d{17,20})>$/) || String(arg || '').trim().match(/^(\d{17,20})$/);
+  return m ? m[1] : null;
+}
 
-  const args    = message.content.slice(PREFIX.length).trim().split(/\s+/);
+async function handlePrefixCommand(client, message, cfg, overrideText = null) {
+  const rawBody = overrideText !== null
+    ? String(overrideText).trim()
+    : (message.content?.startsWith(PREFIX) ? message.content.slice(PREFIX.length).trim() : '');
+  if (!rawBody) return;
+
+  const args    = rawBody.split(/\s+/);
   const command = (args.shift() || '').toLowerCase();
   if (!command) return;
 
   const gid = message.guild.id;
   const check = getEmoji(cfg, 'check');
   const cross = getEmoji(cfg, 'cross');
-  logInfo('PREFIX', `${message.author?.tag || message.author?.id} ran ${PREFIX}${command} in #${message.channel?.name || message.channelId} (${message.guild.name})`);
+  const triggerLabel = overrideText !== null ? `@${BOT_NAME} ${command}` : `${PREFIX}${command}`;
+  logInfo('PREFIX', `${message.author?.tag || message.author?.id} ran ${triggerLabel} in #${message.channel?.name || message.channelId} (${message.guild.name})`);
 
   if (command === 'help') {
-    return sendHelpMenu(message, message.author.id, client, false, args[0] || 'general');
-  }
-
-  if (command === 'ahelp') {
-    if (!hasCommandAccess(message.member, cfg, 'ahelp')) {
-      return replyV2(message, v2Notice(`${cross}   you don't have permission to view the staff menu.`));
+    if (!hasCommandAccess(message.member, cfg, 'help')) {
+      return replyV2(message, v2Notice(`${cross}   only staff, admins, or authorized roles can view the help menu.`));
     }
-    return sendHelpMenu(message, message.author.id, client, true, args[0] || 'moderation');
+    return sendHelpMenu(message, message.author.id, client, args[0] || 'moderation');
   }
 
   if (command === 'level' || command === 'lvl' || command === 'rank') {
+    if (cfg?.level_enabled === false) return;
     const subArg = (args[0] || '').toLowerCase();
     if (['lb', 'top', 'leaderboard'].includes(subArg)) {
       const mArg = (args[1] || '').toLowerCase();
       const mode = ['vc', 'voice'].includes(mArg) ? 'voice' : ['text', 'chat', 'msg'].includes(mArg) ? 'text' : 'all';
       return handleLevelLeaderboardReply(message, mode);
     }
-    const targetUser = message.mentions.users.first() || message.author;
+    const targetId = parseTargetArgId(args[0]);
+    const targetUser = (targetId ? await client.users.fetch(targetId).catch(() => null) : null) || message.author;
     const targetMember = targetUser.id === message.author.id
       ? message.member
       : await message.guild.members.fetch(targetUser.id).catch(() => null);
@@ -127,20 +137,81 @@ async function handlePrefixCommand(client, message, cfg) {
     if (!hasCommandAccess(message.member, cfg, 'whois')) {
       return replyV2(message, v2Notice(`${cross}   you don't have permission to use \`${PREFIX}whois\`.`));
     }
-    const mentioned = message.mentions.users.first();
-    const idArg = String(args[0] || '').replace(/[<@!>]/g, '');
-    const targetUser = mentioned
-      || (/^\d{17,20}$/.test(idArg) ? await client.users.fetch(idArg).catch(() => null) : null)
-      || message.author;
+    const idArg = parseTargetArgId(args[0]);
+    const targetUser = (idArg ? await client.users.fetch(idArg).catch(() => null) : null) || message.author;
     return sendWhoisCard(message, targetUser);
   }
 
-  if (command === 'setup' && (args[0] || '').toLowerCase() === 'color') {
+  if (command === 'fakeperm' || command === 'fakeperms' || command === 'fp') {
+    return handleFakePermPrefix(client, message, args, cfg);
+  }
+
+  if (command === 'filter' || command === 'antifilter' || command === 'automod') {
+    if (!isOwnerOrAdmin(message.member)) {
+      return replyV2(message, v2Notice(`${cross}   only admins or the server owner can manage auto-filters.`));
+    }
+    return handleFilterPrefix(message, args, cfg);
+  }
+
+  if (command === 'antiraid' || command === 'raidmode') {
+    if (!isOwnerOrAdmin(message.member)) {
+      return replyV2(message, v2Notice(`${cross}   only admins or the server owner can manage anti-raid.`));
+    }
+    const effectiveArgs = command === 'raidmode' ? ['raidmode', ...args] : args;
+    return handleAntiRaidPrefix(message, effectiveArgs, cfg);
+  }
+
+  if ((command === 'conf' || command === 'config') && (args[0] || '').toLowerCase() === 'antiraid') {
+    if (!isOwnerOrAdmin(message.member)) {
+      return replyV2(message, v2Notice(`${cross}   only admins or the server owner can manage anti-raid.`));
+    }
+    return handleAntiRaidPrefix(message, args.slice(1), cfg);
+  }
+
+  if ((command === 'conf' || command === 'config') && (args[0] || '').toLowerCase() === 'welcome') {
+    if (!isOwnerOrAdmin(message.member)) {
+      return replyV2(message, v2Notice(`${cross}   only admins or the owner can toggle welcome messages.`));
+    }
+    const valRaw = (args[1] || '').toLowerCase();
+    let nextEnabled;
+    if (['on', 'true', 'enable', 'enabled', '1'].includes(valRaw)) nextEnabled = true;
+    else if (['off', 'false', 'disable', 'disabled', '0'].includes(valRaw)) nextEnabled = false;
+    else nextEnabled = cfg?.welcome_enabled === false;
+
+    DB.setConfigField(gid, 'welcome_enabled', nextEnabled);
+    return replyV2(message, v2Notice(
+      nextEnabled
+        ? `${check}   **welcome system enabled** — member welcomes and \`/help\` welcome entries are active.`
+        : `${check}   **welcome system disabled** — stopped welcomes and hid \`/conf welcome\` from \`/help\`.`
+    ));
+  }
+
+  if ((command === 'conf' || command === 'config') && ['level', 'leveling'].includes((args[0] || '').toLowerCase())) {
+    if (!isOwnerOrAdmin(message.member)) {
+      return replyV2(message, v2Notice(`${cross}   only admins or the owner can toggle leveling.`));
+    }
+    const valRaw = (args[1] || '').toLowerCase();
+    let nextEnabled;
+    if (['on', 'true', 'enable', 'enabled', '1'].includes(valRaw)) nextEnabled = true;
+    else if (['off', 'false', 'disable', 'disabled', '0'].includes(valRaw)) nextEnabled = false;
+    else nextEnabled = cfg?.level_enabled === false;
+
+    DB.setConfigField(gid, 'level_enabled', nextEnabled);
+    const { syncGuildSlashCommands } = require('./slash');
+    await syncGuildSlashCommands(message.guild, client);
+    return replyV2(message, v2Notice(
+      nextEnabled
+        ? `${check}   **leveling enabled** — \`/level\`, help entries & profile level lines are now visible.`
+        : `${check}   **leveling disabled** — removed \`/level\` slash command and hid level from \`/help\` & embeds.`
+    ));
+  }
+
+  if ((command === 'conf' || command === 'config') && (args[0] || '').toLowerCase() === 'color') {
     if (!isOwnerOrAdmin(message.member)) {
       return replyV2(message, v2Notice(`${cross}   only admins or the owner can change the general color.`));
     }
     const raw = (args[1] || '').trim();
-    if (!raw) return replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}setup color <#hex|reset>\``));
+    if (!raw) return replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}conf color <#hex|reset>\``));
     if (raw.toLowerCase() === 'reset') {
       DB.setConfigField(gid, 'embed_color', undefined);
       return replyV2(message, v2Notice(`${check}   reset general embed color to \`${formatHexColor(DEFAULT_EMBED_COLOR)}\`.`));

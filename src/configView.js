@@ -44,13 +44,25 @@ function buildConfigSectionBody(guildId, tab, cfg) {
     const appDef = cfg?.mod_appeal_defaults || {};
     const hardbans = Array.isArray(cfg?.mod_hardban_ids) ? cfg.mod_hardban_ids.length : 0;
     const warnRules = Array.isArray(cfg?.mod_warn_thresholds) ? cfg.mod_warn_thresholds.length : 0;
+    const anEnabled = cfg?.antinuke_enabled !== false;
+    const anThresh = Number(cfg?.antinuke_threshold) || 3;
+    const anWin = Math.round((Number(cfg?.antinuke_window_ms) || 15_000) / 1000);
+    const anMode = cfg?.antinuke_punishment || 'strip';
+    const arEnabled = cfg?.antiraid_enabled === true;
+    const arThresh = Number(cfg?.antiraid_threshold) || 8;
+    const arWin = Math.round((Number(cfg?.antiraid_window_ms) || 10_000) / 1000);
+    const filterWords = Array.isArray(cfg?.filter_words) ? cfg.filter_words.length : 0;
+    const scamOn = cfg?.filter_scam_enabled !== false;
+    const fpRoles = Object.keys(cfg?.fake_permissions || {}).length;
     return {
-      subtitle: 'moderation roles, jail, warnings & appeals',
+      subtitle: 'moderation, anti-nuke, anti-raid, filter & fakeperms',
       body:
         `${sp}   **mod / staff role**  ·  ${roleLabel(cfg?.mod_role_id)}\n` +
         `${sp}   **admin roles**  ·  ${admins.length ? admins.map(id => `<@&${id}>`).join(' ') : '*administrators only*'}\n` +
         `${sp}   **mute role**  ·  ${roleLabel(cfg?.mod_mute_role_id)}   |   **jail role**  ·  ${roleLabel(cfg?.mod_jail_role_id)}\n` +
         `${sp}   **jail channel**  ·  ${chLabel(cfg?.mod_jail_channel_id)}   |   **hardbans**  ·  \`${hardbans}\`   |   **warn rules**  ·  \`${warnRules}\`\n` +
+        `${sp}   **anti-nuke**  ·  ${anEnabled ? onIcon : offIcon} \`${anThresh}/${anWin}s → ${anMode}\`   |   **anti-raid**  ·  ${arEnabled ? onIcon : offIcon} \`${arThresh}/${arWin}s\`\n` +
+        `${sp}   **scam filter**  ·  ${scamOn ? onIcon : offIcon}   |   **blocked words**  ·  \`${filterWords}\`   |   **fakeperm roles**  ·  \`${fpRoles}\`\n` +
         `${sp}   **immune roles (${immune.length})**  ·  ${immune.length ? immune.map(id => `<@&${id}>`).join(' ') : '*none*'}\n\n` +
         `${st}   **appeal channel**  ·  ${chLabel(cfg?.mod_appeal_channel_id)}\n` +
         `${st}   **default appealable**  ·  warn ${appDef.warn ? onIcon : offIcon}  ·  mute ${appDef.mute ? onIcon : offIcon}  ·  kick ${appDef.kick ? onIcon : offIcon}  ·  ban ${appDef.ban ? onIcon : offIcon}\n` +
@@ -103,15 +115,12 @@ function buildConfigSectionBody(guildId, tab, cfg) {
       body:
         `${sp}   **general embed color**  ·  \`${hex}\`\n` +
         `${sp}   **manual emoji overrides**  ·  \`${overrides}\` slot(s)\n\n` +
-        `-# change color anytime with \`/setup color hex:#18191C\`\n` +
-        `-# sync uploaded portal emojis with \`/setup emojis sync\``,
+        `-# change color anytime with \`/conf color hex:#18191C\`\n` +
+        `-# sync uploaded portal emojis with \`/conf emojis sync\``,
     };
   }
 
   const templates = Object.keys(getGuildTemplates(guildId)).length;
-  const stickyCount = DB.getGuildStickies(guildId).length;
-  const rrMsgCount = DB.getGuildReactionRoles(guildId).length;
-  const panelCount = Object.keys(DB.getGuildRolePanels(guildId)).length;
   const ignores = DB.getIgnoredChannels(guildId);
   const igLines = Object.entries(IGNORE_CATEGORIES).map(([k, meta]) => {
     const list = ignores[k] || [];
@@ -119,6 +128,7 @@ function buildConfigSectionBody(guildId, tab, cfg) {
   }).join('\n');
   const accessMap = DB.getCommandAccessMap(guildId);
   const accessCount = Object.keys(accessMap).length;
+  const welcomeState = cfg.welcome_enabled === false ? `${offIcon} disabled` : `${onIcon} active`;
   const welcomeCh = cfg.welcome_channel_id ? `<#${cfg.welcome_channel_id}>` : '*not set*';
   const welcomeJson = cfg.welcome_custom_json ? `custom (${cfg.welcome_custom_json.mode})` : 'default v2';
   const welcomePing = cfg.welcome_ping_role_id ? `<@&${cfg.welcome_ping_role_id}>` : '*none*';
@@ -130,14 +140,13 @@ function buildConfigSectionBody(guildId, tab, cfg) {
     : '*none*';
 
   return {
-    subtitle: 'welcome, join roles, stickies & roles',
+    subtitle: 'welcome, join roles, templates & access',
     body:
-      `${sp}   **welcome channel**  ·  ${welcomeCh}\n` +
+      `${sp}   **welcome status**  ·  ${welcomeState}   |   **channel**  ·  ${welcomeCh}\n` +
       `${sp}   **welcome layout**  ·  \`${welcomeJson}\`   |   **ping role**  ·  ${welcomePing}\n` +
       `${sp}   **onboarding**  ·  \`${welcomeOnb}\`   |   **delete on leave**  ·  \`${welcomeDel}\`\n` +
       `${sp}   **join role(s)**  ·  ${joinRoleLine}\n\n` +
-      `${sp}   **sticky channels**  ·  \`${stickyCount}\`   |   **templates**  ·  \`${templates}\`\n` +
-      `${sp}   **reaction messages**  ·  \`${rrMsgCount}\`   |   **role panels**  ·  \`${panelCount}\`\n` +
+      `${sp}   **saved templates**  ·  \`${templates}\`\n` +
       `${sp}   **command access rules**  ·  \`${accessCount}\`\n\n` +
       `**ignored channels**\n${igLines}`,
   };
@@ -187,7 +196,7 @@ async function sendConfigView(interaction, invokerId, guildId, initialTab = 'mod
 
   const collector = sent.createMessageComponentCollector({ componentType: ComponentType.Button, time: 180_000 });
   collector.on('collect', async (i) => {
-    if (i.user.id !== invokerId) return i.reply({ content: 'Run `/setup view` yourself.', ephemeral: true }).catch(() => {});
+    if (i.user.id !== invokerId) return i.reply({ content: 'Run `/conf view` yourself.', ephemeral: true }).catch(() => {});
     if (!i.customId.startsWith('cfgv:')) return;
     tab = i.customId.slice('cfgv:'.length);
     await i.update(v2Payload(buildConfigViewComponents(guild, DB.getConfig(guildId), tab, false), {

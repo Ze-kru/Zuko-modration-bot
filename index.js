@@ -1,19 +1,21 @@
 'use strict';
 require('dotenv').config();
 
-const { Client, GatewayIntentBits, Partials, Events, Options, version: djsVersion } = require('discord.js');
+const { Client, GatewayIntentBits, Partials, Events, AuditLogEvent, Options, version: djsVersion } = require('discord.js');
 const DB = require('./db');
 const { BOT_NAME, PREFIX, OWNER_ID } = require('./src/constants');
 const { logInfo, logWarn, logError } = require('./src/logger');
-const { applyBotPresence } = require('./src/utils');
+const { applyBotPresence, getEmoji } = require('./src/utils');
+const { v2Notice, replyV2 } = require('./src/v2');
 const { reconcileAllModTimers, enforceActiveMuteOnJoin, startModSweeper } = require('./src/features/moderation');
 const { enforceJailAndForcedNickOnJoin, enforceForcedNickOnUpdate } = require('./src/features/modPremium');
+const { recordAntiNukeEvent } = require('./src/features/antiNuke');
+const { handleMemberJoinAntiRaid } = require('./src/features/antiRaid');
+const { processAutoFilterMessage } = require('./src/features/filters');
 const {
   handleGuildMemberAdd, handleGuildMemberUpdate, handleGuildMemberRemove,
   applyJoinRoles, handleJoinRoleMemberUpdate,
 } = require('./src/features/welcome');
-const { handleMessageForSticky, handleChannelDeleteForSticky } = require('./src/features/sticky');
-const { handleReactionAdd, handleReactionRemove } = require('./src/features/reactionRoles');
 const { recordLiveUserMessage } = require('./src/features/messages');
 const {
   syncGuildLevelsFromMessageStats, processLevelMessage,
@@ -37,14 +39,12 @@ const client = new Client({
     GatewayIntentBits.GuildVoiceStates,
     GatewayIntentBits.GuildModeration,
     GatewayIntentBits.GuildInvites,
-    GatewayIntentBits.GuildMessageReactions,
   ],
   partials: [
     Partials.Message,
     Partials.Channel,
     Partials.GuildMember,
     Partials.User,
-    Partials.Reaction,
   ],
   makeCache: Options.cacheWithLimits({
     ...Options.DefaultMakeCacheSettings,
@@ -56,7 +56,7 @@ const dbSummary = DB.getDbSummary();
 logInfo('BOOT', `Starting ${BOT_NAME} (Node ${process.version}, discord.js v${djsVersion})`);
 logInfo(
   'DB',
-  `Loaded data.json (guilds=${dbSummary.guilds}, cases=${dbSummary.cases}, stickies=${dbSummary.stickies}, rx=${dbSummary.reactionMessages}, panels=${dbSummary.rolePanels})`
+  `Loaded data.json (guilds=${dbSummary.guilds}, cases=${dbSummary.cases}, jailed=${dbSummary.jailed})`
 );
 logInfo('CONFIG', `Prefix="${PREFIX}" | OWNER_ID=${OWNER_ID ? 'set' : 'not set'}`);
 
@@ -106,8 +106,13 @@ client.once(Events.ClientReady, async () => {
   }
 });
 
-client.on('guildMemberAdd', (member) => {
+client.on('guildMemberAdd', async (member) => {
   logInfo('MEMBER', `${member.user?.tag || member.id} joined ${member.guild?.name || member.guild?.id}`);
+  const raidRes = await handleMemberJoinAntiRaid(member).catch(err => {
+    logError('ANTIRAID', 'Join check failed', err);
+    return { blocked: false };
+  });
+  if (raidRes?.blocked) return;
   enforceActiveMuteOnJoin(member).catch(err => logError('MOD', 'Mute rejoin check failed', err));
   enforceJailAndForcedNickOnJoin(member).catch(err => logError('MOD', 'Jail/nick rejoin check failed', err));
   applyJoinRoles(member).catch(err => logError('JOINROLE', 'Join role assignment failed', err));
@@ -125,6 +130,12 @@ client.on('guildMemberUpdate', (oldMember, newMember) => {
 client.on('guildMemberRemove', (member) => {
   handleGuildMemberRemove(member).catch(err => console.error('[Welcome] remove error:', err.message));
   logMemberLeave(member).catch(() => {});
+  recordAntiNukeEvent(member.guild, {
+    kind: 'masskick',
+    auditType: AuditLogEvent.MemberKick,
+    targetId: member.id,
+    targetLabel: member.user?.tag || member.id,
+  }).catch(() => {});
 });
 
 client.on('voiceStateUpdate', (oldState, newState) => {
@@ -140,7 +151,14 @@ client.on('messageDeleteBulk', (messages, channel) => {
   logMessageDeleteBulk(messages, channel).catch(() => {});
 });
 
-client.on('messageUpdate', (oldMessage, newMessage) => {
+client.on('messageUpdate', async (oldMessage, newMessage) => {
+  if (newMessage?.partial) {
+    newMessage = await newMessage.fetch().catch(() => newMessage);
+  }
+  if (newMessage?.guild && !newMessage.author?.bot) {
+    const fRes = await processAutoFilterMessage(newMessage, true).catch(() => ({ deleted: false }));
+    if (fRes?.deleted) return;
+  }
   logMessageUpdate(oldMessage, newMessage).catch(() => {});
 });
 
@@ -149,8 +167,15 @@ client.on('channelCreate', (channel) => {
 });
 
 client.on('channelDelete', (channel) => {
-  handleChannelDeleteForSticky(channel);
   logChannelDelete(channel).catch(() => {});
+  if (channel.guild) {
+    recordAntiNukeEvent(channel.guild, {
+      kind: 'chdel',
+      auditType: AuditLogEvent.ChannelDelete,
+      targetId: channel.id,
+      targetLabel: `#${channel.name}`,
+    }).catch(() => {});
+  }
 });
 
 client.on('channelUpdate', (oldCh, newCh) => {
@@ -163,6 +188,12 @@ client.on('roleCreate', (role) => {
 
 client.on('roleDelete', (role) => {
   logRoleChange(role.guild, 'delete', role).catch(() => {});
+  recordAntiNukeEvent(role.guild, {
+    kind: 'roledel',
+    auditType: AuditLogEvent.RoleDelete,
+    targetId: role.id,
+    targetLabel: `@${role.name}`,
+  }).catch(() => {});
 });
 
 client.on('roleUpdate', (oldRole, newRole) => {
@@ -179,22 +210,16 @@ client.on('inviteDelete', (invite) => {
 
 client.on('guildBanAdd', (ban) => {
   handleGuildBanAdd(ban).catch(() => {});
+  recordAntiNukeEvent(ban.guild, {
+    kind: 'massban',
+    auditType: AuditLogEvent.MemberBanAdd,
+    targetId: ban.user?.id,
+    targetLabel: ban.user?.tag || ban.user?.id,
+  }).catch(() => {});
 });
 
 client.on('guildBanRemove', (ban) => {
   handleGuildBanRemove(ban).catch(() => {});
-});
-
-client.on('messageReactionAdd', (reaction, user) => {
-  handleReactionAdd(reaction, user).catch(err =>
-    console.error('[ReactionRole] add error:', err.message)
-  );
-});
-
-client.on('messageReactionRemove', (reaction, user) => {
-  handleReactionRemove(reaction, user).catch(err =>
-    console.error('[ReactionRole] remove error:', err.message)
-  );
 });
 
 client.on('interactionCreate', async (interaction) => {
@@ -210,17 +235,44 @@ client.on('messageCreate', async (message) => {
   const cfg = DB.getConfig(gid);
 
   if (!message.system && !message.author?.bot && message.author?.id) {
+    const fRes = await processAutoFilterMessage(message, false).catch(err => {
+      logError('FILTER', 'Filter check failed', err);
+      return { deleted: false };
+    });
+    if (fRes?.deleted) return;
+  }
+
+  if (!message.system && !message.author?.bot && message.author?.id) {
     recordLiveUserMessage(gid, message.author.id, message.createdTimestamp || Date.now());
     void processLevelMessage(client, message, cfg).catch(err =>
       console.error('[Leveling] message error:', err.message)
     );
-    handleMessageForSticky(message);
   }
 
-  if (!message.author?.bot && message.content?.startsWith(PREFIX)) {
-    await handlePrefixCommand(client, message, cfg).catch(err =>
-      console.error('[Prefix] Error:', err)
-    );
+  if (!message.author?.bot && message.content) {
+    if (message.content.startsWith(PREFIX)) {
+      await handlePrefixCommand(client, message, cfg).catch(err =>
+        console.error('[Prefix] Error:', err)
+      );
+      return;
+    }
+
+    if (client.user?.id) {
+      const mentionMatch = message.content.match(new RegExp(`^<@!?${client.user.id}>(?:\\s*,|\\s*:|\\s+|$)([\\s\\S]*)$`));
+      if (mentionMatch) {
+        const after = String(mentionMatch[1] || '').trim();
+        if (!after) {
+          const sp = getEmoji(cfg, 'sparkle');
+          await replyV2(message, v2Notice(
+            `${sp}   prefix is \`${PREFIX}\`  ·  try \`/help\` or \`@${BOT_NAME} help\``
+          ), { allowedMentions: { parse: [] } }).catch(() => {});
+          return;
+        }
+        await handlePrefixCommand(client, message, cfg, after).catch(err =>
+          console.error('[Prefix Mention] Error:', err)
+        );
+      }
+    }
   }
 });
 

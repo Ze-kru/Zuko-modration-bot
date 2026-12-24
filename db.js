@@ -16,9 +16,6 @@ function emptyState() {
     level_data:    {},
     voice_stats:    {},
     welcome_sent:   [],
-    stickies:       {},
-    reaction_roles: {},
-    role_panels:    {},
     jailed_members: {},
     bot_presence:   { status: 'dnd', activity_type: 'none', activity_text: '' },
     _nextId: { mod_appeals: 1 },
@@ -70,13 +67,10 @@ function flushSave() {
 }
 
 function getDbSummary() {
-  const sumMap = (m) => Object.values(m || {}).reduce((n, g) => n + Object.keys(g || {}).length, 0);
   return {
     guilds: Object.keys(state.guild_config || {}).length,
     cases: (state.mod_cases || []).length,
-    stickies: sumMap(state.stickies),
-    reactionMessages: sumMap(state.reaction_roles),
-    rolePanels: sumMap(state.role_panels),
+    jailed: Object.values(state.jailed_members || {}).reduce((n, g) => n + Object.keys(g || {}).length, 0),
     welcomeSent: (state.welcome_sent || []).length,
   };
 }
@@ -476,88 +470,6 @@ function setBotPresence(patch = {}) {
   return state.bot_presence;
 }
 
-// ── Sticky Messages ─────────────────────────────────────────────
-function getSticky(guildId, channelId) {
-  return state.stickies?.[guildId]?.[channelId] || null;
-}
-
-function getGuildStickies(guildId) {
-  return Object.values(state.stickies?.[guildId] || {});
-}
-
-function setSticky(guildId, channelId, record) {
-  state.stickies ||= {};
-  state.stickies[guildId] ||= {};
-  state.stickies[guildId][channelId] = { ...record, guild_id: guildId, channel_id: channelId };
-  save();
-  return state.stickies[guildId][channelId];
-}
-
-function updateStickyLastMessage(guildId, channelId, messageId, defer = false) {
-  const cur = state.stickies?.[guildId]?.[channelId];
-  if (!cur) return null;
-  cur.last_message_id = messageId || null;
-  cur.last_posted_at = Date.now();
-  if (defer) scheduleDeferredSave();
-  else save();
-  return cur;
-}
-
-function deleteSticky(guildId, channelId) {
-  if (!state.stickies?.[guildId]?.[channelId]) return false;
-  delete state.stickies[guildId][channelId];
-  save();
-  return true;
-}
-
-// ── Emoji Reaction Roles (per message) ──────────────────────────
-function getReactionRoleMessage(guildId, messageId) {
-  return state.reaction_roles?.[guildId]?.[messageId] || null;
-}
-
-function getGuildReactionRoles(guildId) {
-  return Object.values(state.reaction_roles?.[guildId] || {});
-}
-
-function setReactionRoleMessage(guildId, messageId, record) {
-  state.reaction_roles ||= {};
-  state.reaction_roles[guildId] ||= {};
-  state.reaction_roles[guildId][messageId] = { ...record, guild_id: guildId, message_id: messageId };
-  save();
-  return state.reaction_roles[guildId][messageId];
-}
-
-function deleteReactionRoleMessage(guildId, messageId) {
-  if (!state.reaction_roles?.[guildId]?.[messageId]) return false;
-  delete state.reaction_roles[guildId][messageId];
-  save();
-  return true;
-}
-
-// ── V2 Button / Select Role Panels ──────────────────────────────
-function getRolePanel(guildId, key) {
-  return state.role_panels?.[guildId]?.[key] || null;
-}
-
-function getGuildRolePanels(guildId) {
-  return state.role_panels?.[guildId] || {};
-}
-
-function setRolePanel(guildId, key, panel) {
-  state.role_panels ||= {};
-  state.role_panels[guildId] ||= {};
-  state.role_panels[guildId][key] = { ...panel, guild_id: guildId, key };
-  save();
-  return state.role_panels[guildId][key];
-}
-
-function deleteRolePanel(guildId, key) {
-  if (!state.role_panels?.[guildId]?.[key]) return false;
-  delete state.role_panels[guildId][key];
-  save();
-  return true;
-}
-
 // ── Jailed Members ──────────────────────────────────────────────
 function getJailedMember(guildId, userId) {
   return state.jailed_members?.[guildId]?.[String(userId)] || null;
@@ -623,19 +535,6 @@ module.exports = {
   pruneWelcomeSent,
   getBotPresence,
   setBotPresence,
-  getSticky,
-  getGuildStickies,
-  setSticky,
-  updateStickyLastMessage,
-  deleteSticky,
-  getReactionRoleMessage,
-  getGuildReactionRoles,
-  setReactionRoleMessage,
-  deleteReactionRoleMessage,
-  getRolePanel,
-  getGuildRolePanels,
-  setRolePanel,
-  deleteRolePanel,
   getJailedMember,
   getGuildJailedMembers,
   setJailedMember,

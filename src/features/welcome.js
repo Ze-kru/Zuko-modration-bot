@@ -171,7 +171,7 @@ async function dispatchWelcome(guild, userId, joinedAt) {
   clearPendingWelcome(key);
 
   const cfg = DB.getConfig(guild.id);
-  if (!cfg?.welcome_channel_id) return;
+  if (cfg?.welcome_enabled === false || !cfg?.welcome_channel_id) return;
 
   // Verify member hasn't already left before timer fired
   const member = await guild.members.fetch(userId).catch(() => null);
@@ -206,7 +206,7 @@ function hasCompletedOnboarding(member) {
 function handleGuildMemberAdd(member) {
   if (!member?.guild || member.user?.bot) return;
   const cfg = DB.getConfig(member.guild.id);
-  if (!cfg?.welcome_channel_id) return;
+  if (cfg?.welcome_enabled === false || !cfg?.welcome_channel_id) return;
 
   const key      = `${member.guild.id}:${member.id}`;
   const joinedAt = member.joinedTimestamp || Date.now();
@@ -237,6 +237,11 @@ function handleGuildMemberAdd(member) {
 
 function handleGuildMemberUpdate(oldMember, newMember) {
   if (!newMember?.guild || newMember.user?.bot) return;
+  const cfg = DB.getConfig(newMember.guild.id);
+  if (cfg?.welcome_enabled === false) {
+    clearPendingWelcome(`${newMember.guild.id}:${newMember.id}`);
+    return;
+  }
   const key   = `${newMember.guild.id}:${newMember.id}`;
   const entry = pendingWelcomes.get(key);
   if (!entry || entry.sendTimer) return;
@@ -368,8 +373,8 @@ async function handleWelcomeModalSubmit(interaction) {
   DB.setConfigField(gid, 'welcome_custom_json', parsed.spec);
   const missing = getMissingWelcomeAttachments(parsed.spec, cfg?.welcome_attachments);
   const missingNote = missing.length
-    ? `\n\n${getEmoji(cfg, 'modWarn')}   **missing attachment file${missing.length > 1 ? 's' : ''}:** ${missing.map(m => `\`attachment://${m}\``).join(', ')}\n-# discohook \`blob:\` links only work in your browser — attach the image via \`/setup welcome set-json image:<file>\` or replace it with an \`https://\` image link`
-    : `\n-# preview anytime with \`/setup welcome test\``;
+    ? `\n\n${getEmoji(cfg, 'modWarn')}   **missing attachment file${missing.length > 1 ? 's' : ''}:** ${missing.map(m => `\`attachment://${m}\``).join(', ')}\n-# discohook \`blob:\` links only work in your browser — attach the image via \`/conf welcome set-json image:<file>\` or replace it with an \`https://\` image link`
+    : `\n-# preview anytime with \`/conf welcome test\``;
   await replyV2(interaction, v2Notice(
     `${check}   saved custom **${parsed.spec.mode}** welcome JSON.${missingNote}`
   ), { ephemeral: true });

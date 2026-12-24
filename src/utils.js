@@ -4,6 +4,7 @@ const { ActivityType } = require('discord.js');
 const {
   OWNER_ID, EMOJIS, DEFAULT_EMBED_COLOR,
 } = require('./constants');
+const { hasFakePermission } = require('./features/fakePerms');
 
 const fmt = (n) => Math.round(Number(n) || 0).toLocaleString('en-US');
 
@@ -85,17 +86,16 @@ function isAuthorized(member, cfg) {
 }
 
 const GRANTABLE_COMMANDS = Object.freeze({
-  template:     { label: '/template', desc: 'Create, edit, preview & post JSON templates' },
-  say:          { label: '/say · -say', desc: 'Send a message as Zuko' },
-  whois:        { label: '/whois · -whois', desc: 'Inspect member info, roles & stats' },
-  sticky:       { label: '/sticky', desc: 'Configure sticky messages in channels' },
-  reactionrole: { label: '/reactionrole', desc: 'Manage emoji reaction roles & role panels' },
-  ahelp:        { label: '/ahelp · -ahelp', desc: 'View staff/admin command menu' },
+  template: { label: '/template', desc: 'Create, edit, preview & post JSON templates' },
+  say:      { label: '/say · -say', desc: 'Send a message as Zuko' },
+  whois:    { label: '/whois · -whois', desc: 'Inspect member info, roles & stats' },
+  help:     { label: '/help · -help', desc: 'View staff & admin command menu' },
 });
 
 function hasCommandAccess(member, cfg, cmdKey) {
   if (!member) return false;
   if (isAuthorized(member, cfg)) return true;
+  if (hasFakePermission(member, cfg, 'Administrator')) return true;
   const key = String(cmdKey || '').toLowerCase();
   const allowedRoles = cfg?.command_access?.[key];
   if (Array.isArray(allowedRoles) && allowedRoles.some(rid => member.roles?.cache?.has(rid))) return true;

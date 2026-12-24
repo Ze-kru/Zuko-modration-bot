@@ -864,18 +864,22 @@ async function backfillLevelRoles(guild) {
 
 async function handleLevelCardReply(target, targetUser, member = null) {
   const guild = target.guild;
+  const cfg = DB.getConfig(guild.id);
+  if (cfg?.level_enabled === false) return null;
   const resolvedMember = member || await guild.members.fetch(targetUser.id).catch(() => null);
   if (resolvedMember) {
     const snap = getMemberLevelSnapshot(guild.id, targetUser.id);
     await grantMilestoneRoles(guild, resolvedMember, snap.level);
   }
-  const panel = buildLevelCardComponents(guild, targetUser, resolvedMember, DB.getConfig(guild.id));
+  const panel = buildLevelCardComponents(guild, targetUser, resolvedMember, cfg);
   return replyV2(target, panel, { allowedMentions: { parse: [] }, guildId: guild.id });
 }
 
 async function handleLevelLeaderboardReply(target, mode = 'all') {
   const guild = target.guild;
-  const panel = buildLevelLeaderboardComponents(guild, DB.getConfig(guild.id), mode);
+  const cfg = DB.getConfig(guild.id);
+  if (cfg?.level_enabled === false) return null;
+  const panel = buildLevelLeaderboardComponents(guild, cfg, mode);
   return replyV2(target, panel, { allowedMentions: { parse: [] }, guildId: guild.id });
 }
 
