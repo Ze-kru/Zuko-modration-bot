@@ -57,7 +57,7 @@ function buildConfigSectionBody(guildId, tab, cfg) {
     return {
       subtitle: 'moderation, anti-nuke, anti-raid, filter & fakeperms',
       body:
-        `${sp}   **mod / staff role**  ·  ${roleLabel(cfg?.mod_role_id)}\n` +
+        `${sp}   **staff role**  ·  ${roleLabel(cfg?.staff_role_id)}   |   **mod role**  ·  ${roleLabel(cfg?.mod_role_id)}\n` +
         `${sp}   **admin roles**  ·  ${admins.length ? admins.map(id => `<@&${id}>`).join(' ') : '*administrators only*'}\n` +
         `${sp}   **mute role**  ·  ${roleLabel(cfg?.mod_mute_role_id)}   |   **jail role**  ·  ${roleLabel(cfg?.mod_jail_role_id)}\n` +
         `${sp}   **jail channel**  ·  ${chLabel(cfg?.mod_jail_channel_id)}   |   **hardbans**  ·  \`${hardbans}\`   |   **warn rules**  ·  \`${warnRules}\`\n` +

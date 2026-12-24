@@ -9,7 +9,7 @@ const DB = require('../../db');
 const { PREFIX } = require('../constants');
 const {
   parseDuration, fmtDuration, getEmoji, getEmbedColor, parseEmojiObject,
-  isOwner, isOwnerOrAdmin,
+  isOwner, isOwnerOrAdmin, memberHasRole,
 } = require('../utils');
 const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle,
@@ -64,9 +64,9 @@ function getSetupAdminRoleIds(cfg) {
 
 function isModAdmin(member, cfg) {
   if (!member) return false;
-  if (isOwner(member.id) || isOwnerOrAdmin(member)) return true;
+  if (isOwner(member.id) || isOwnerOrAdmin(member, cfg)) return true;
   const adminRoleIds = getSetupAdminRoleIds(cfg);
-  return adminRoleIds.some(rid => member.roles?.cache?.has(rid));
+  return adminRoleIds.some(rid => memberHasRole(member, rid));
 }
 
 function getStaffModActions(cfg) {
@@ -81,8 +81,8 @@ function getStaffModActions(cfg) {
 function isStaffMember(member, cfg) {
   if (!member) return false;
   return Boolean(
-    (cfg?.mod_role_id && member.roles?.cache?.has(cfg.mod_role_id))
-    || (cfg?.staff_role_id && member.roles?.cache?.has(cfg.staff_role_id))
+    (cfg?.mod_role_id && memberHasRole(member, cfg.mod_role_id))
+    || (cfg?.staff_role_id && memberHasRole(member, cfg.staff_role_id))
   );
 }
 
@@ -175,16 +175,26 @@ async function handleStaffActionToggleButton(interaction) {
   return true;
 }
 
-function noModPermsPayload(cfg, ephemeral = true) {
+function noModPermsPayload(cfg, ephemeral = true, member = null, actionKey = null) {
   const icon = getEmoji(cfg, 'cross');
+  if (member && isStaffMember(member, cfg) && actionKey && STAFF_ACTION_META[actionKey]) {
+    const label = STAFF_ACTION_META[actionKey].label;
+    return {
+      components: v2Notice(
+        `${icon}   staff role doesn't have **${label}** enabled — an admin can toggle it in \`/conf action\`.`,
+        getEmbedColor(cfg)
+      ),
+      ephemeral,
+    };
+  }
   return {
     components: v2Notice(`${icon}   you don't have permission to use moderation commands.`, getEmbedColor(cfg)),
     ephemeral,
   };
 }
 
-async function replyNoModPerms(target, cfg) {
-  const p = noModPermsPayload(cfg, typeof target.deferReply === 'function');
+async function replyNoModPerms(target, cfg, actionKey = null) {
+  const p = noModPermsPayload(cfg, typeof target.deferReply === 'function', target?.member || null, actionKey);
   return replyV2(target, p.components, { ephemeral: p.ephemeral });
 }
 
@@ -194,8 +204,8 @@ async function isTargetImmune(guild, targetMemberOrId, cfg) {
   const member = typeof targetMemberOrId === 'string'
     ? await guild.members.fetch(targetMemberOrId).catch(() => null)
     : targetMemberOrId;
-  if (!member?.roles?.cache) return false;
-  return immuneIds.some(rid => member.roles.cache.has(rid));
+  if (!member) return false;
+  return immuneIds.some(rid => memberHasRole(member, rid));
 }
 
 async function replyImmuneBlocked(target, cfg) {
@@ -1553,7 +1563,7 @@ async function handleModPrefixCommand(client, message, command, args, cfg) {
       return true;
     }
   } else if (!isModAuthorized(message.member, cfg, permMap[command] || P.ModerateMembers, actionKeyMap[command])) {
-    await replyNoModPerms(message, cfg);
+    await replyNoModPerms(message, cfg, actionKeyMap[command]);
     return true;
   }
 
@@ -2133,6 +2143,7 @@ module.exports = {
   STAFF_ACTION_META,
   getSetupAdminRoleIds,
   isModAdmin,
+  isStaffMember,
   getStaffModActions,
   isModAuthorized,
   buildStaffActionsPanel,

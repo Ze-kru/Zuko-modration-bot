@@ -4,7 +4,7 @@ const {
   SlashCommandBuilder, ChannelType, PermissionFlagsBits: P,
 } = require('discord.js');
 const DB = require('../../db');
-const { parseDuration, fmtDuration, getEmoji, getEmbedColor, isOwner, isOwnerOrAdmin } = require('../utils');
+const { parseDuration, fmtDuration, getEmoji, getEmbedColor, isOwner, isOwnerOrAdmin, isDiscordAdminOrOwner } = require('../utils');
 const { v2ModPanel, v2Notice, replyV2 } = require('../v2');
 const { sendConfigView } = require('../configView');
 const {
@@ -45,8 +45,14 @@ function attachModAndLogSetupGroups(setupBuilder) {
       .setName('mod')
       .setDescription('Moderation roles & appeals')
       .addSubcommand(s => s
+        .setName('staff-role')
+        .setDescription('Set Staff role (moderation & /help, /whois, /say, /template access)')
+        .addRoleOption(o => o.setName('role').setDescription('Staff role'))
+        .addBooleanOption(o => o.setName('clear').setDescription('Clear'))
+      )
+      .addSubcommand(s => s
         .setName('mod-role')
-        .setDescription('Set Moderator / Staff role')
+        .setDescription('Set Moderator role (same staff permissions as staff-role)')
         .addRoleOption(o => o.setName('role').setDescription('Role'))
         .addBooleanOption(o => o.setName('clear').setDescription('Clear'))
       )
@@ -244,7 +250,7 @@ async function handleSetupModAndLogsSlash(interaction, group, sub) {
   }
 
   if (group === 'admin') {
-    if (!isOwnerOrAdmin(interaction.member)) {
+    if (!isDiscordAdminOrOwner(interaction.member)) {
       return replyV2(interaction, v2Notice(`${cross}   only the bot owner, server owner, or Discord Administrators can manage Zuko Admin roles.`), { ephemeral: true });
     }
     const current = getSetupAdminRoleIds(cfg);
@@ -389,6 +395,7 @@ async function handleSetupModAndLogsSlash(interaction, group, sub) {
     }
 
     const roleMap = {
+      'staff-role': ['staff_role_id', 'staff role'],
       'mod-role':   ['mod_role_id', 'moderator role'],
       'admin-role': ['mod_admin_role_id', 'mod admin role'],
       'mute-role':  ['mod_mute_role_id', 'mute role'],
@@ -824,7 +831,7 @@ async function handleModSlash(client, interaction) {
       return true;
     }
   } else if (!isModAuthorized(interaction.member, cfg, permMap[cmd] || P.ModerateMembers, actionMap[cmd])) {
-    await replyNoModPerms(interaction, cfg);
+    await replyNoModPerms(interaction, cfg, actionMap[cmd]);
     return true;
   }
 

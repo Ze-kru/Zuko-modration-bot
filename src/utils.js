@@ -66,22 +66,51 @@ function plainDivider(cfg) {
   return '·   ⌒   ·   ⌒   ·';
 }
 
+function memberHasRole(member, roleId) {
+  if (!member || !roleId) return false;
+  if (member.roles?.cache?.has?.(roleId)) return true;
+  if (Array.isArray(member._roles) && member._roles.includes(roleId)) return true;
+  if (Array.isArray(member.roles) && member.roles.includes(roleId)) return true;
+  return false;
+}
+
+function resolveMemberCfg(member, cfg = null) {
+  if (cfg) return cfg;
+  const gid = member?.guild?.id;
+  return gid ? require('../db').getConfig(gid) : null;
+}
+
 function isOwner(userId) {
   return Boolean(OWNER_ID && userId === OWNER_ID);
 }
 
-function isOwnerOrAdmin(member) {
+function isDiscordAdminOrOwner(member) {
   if (!member) return false;
   if (isOwner(member.id)) return true;
   if (member.guild?.ownerId && member.id === member.guild.ownerId) return true;
-  return member.permissions?.has('Administrator') || false;
+  return member.permissions?.has?.('Administrator') || false;
 }
 
-function isAuthorized(member, cfg) {
+function hasConfiguredAdminRole(member, cfg = null) {
+  const c = resolveMemberCfg(member, cfg);
+  if (!c) return false;
+  if (c.mod_admin_role_id && memberHasRole(member, c.mod_admin_role_id)) return true;
+  if (Array.isArray(c.setup_admin_role_ids) && c.setup_admin_role_ids.some(rid => memberHasRole(member, rid))) return true;
+  return false;
+}
+
+function isOwnerOrAdmin(member, cfg = null) {
   if (!member) return false;
-  if (isOwnerOrAdmin(member)) return true;
-  if (cfg?.staff_role_id && member.roles?.cache?.has(cfg.staff_role_id)) return true;
-  if (cfg?.mod_role_id && member.roles?.cache?.has(cfg.mod_role_id)) return true;
+  if (isDiscordAdminOrOwner(member)) return true;
+  return hasConfiguredAdminRole(member, cfg);
+}
+
+function isAuthorized(member, cfg = null) {
+  if (!member) return false;
+  const c = resolveMemberCfg(member, cfg);
+  if (isOwnerOrAdmin(member, c)) return true;
+  if (c?.staff_role_id && memberHasRole(member, c.staff_role_id)) return true;
+  if (c?.mod_role_id && memberHasRole(member, c.mod_role_id)) return true;
   return false;
 }
 
@@ -227,6 +256,9 @@ module.exports = {
   plainSub,
   plainDivider,
   isOwner,
+  isDiscordAdminOrOwner,
+  hasConfiguredAdminRole,
+  memberHasRole,
   isOwnerOrAdmin,
   isAuthorized,
   GRANTABLE_COMMANDS,

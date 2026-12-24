@@ -123,6 +123,12 @@ function buildSlashCommands(cfg = null) {
       .addStringOption(o => o.setName('hex').setDescription('Hex color (e.g. #18191C) or "reset"').setRequired(true))
     )
     .addSubcommand(s => s
+      .setName('staff-role')
+      .setDescription('Set or clear the Staff role (access to /help, /whois, /say, /template & enabled mod actions)')
+      .addRoleOption(o => o.setName('role').setDescription('Staff role'))
+      .addBooleanOption(o => o.setName('clear').setDescription('Clear the Staff role'))
+    )
+    .addSubcommand(s => s
       .setName('leveling')
       .setDescription('Enable or disable leveling (hides /level slash command, help entries & level embeds)')
       .addBooleanOption(o => o.setName('enabled').setDescription('True = enable leveling, False = disable & hide completely'))
@@ -1028,6 +1034,23 @@ async function handleSetupSlash(interaction) {
         `${check}   removed <@&${role.id}> from auto join roles.${nextRoles.length ? `\n-# remaining  ·  ${nextRoles.map(id => `<@&${id}>`).join(' ')}` : ''}`
       ), { allowedMentions: { parse: [] } });
     }
+  }
+
+  if (!group && sub === 'staff-role') {
+    const clear = interaction.options.getBoolean('clear');
+    const role = interaction.options.getRole('role');
+    if (clear) {
+      DB.setConfigField(gid, 'staff_role_id', undefined);
+      return replyV2(interaction, v2Notice(`${check}   cleared the **staff role**.`), { ephemeral: true });
+    }
+    if (!role) return replyV2(interaction, v2Notice(`${cross}   pick a \`role\` or set \`clear: True\`.`), { ephemeral: true });
+    if (role.id === gid || role.managed) {
+      return replyV2(interaction, v2Notice(`${cross}   choose a regular assignable role.`), { ephemeral: true });
+    }
+    DB.setConfigField(gid, 'staff_role_id', role.id);
+    return replyV2(interaction, v2Notice(
+      `${check}   **staff role** set to <@&${role.id}>.\n-# customize which mod commands staff can run via \`/conf action\``
+    ), { allowedMentions: { parse: [] } });
   }
 
   if (!group && sub === 'color') {

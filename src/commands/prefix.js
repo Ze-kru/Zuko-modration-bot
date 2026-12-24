@@ -168,6 +168,29 @@ async function handlePrefixCommand(client, message, cfg, overrideText = null) {
     return handleAntiRaidPrefix(message, args.slice(1), cfg);
   }
 
+  if ((command === 'conf' || command === 'config') && ['staffrole', 'staff-role', 'modrole', 'mod-role', 'adminrole', 'admin-role'].includes((args[0] || '').toLowerCase())) {
+    if (!isOwnerOrAdmin(message.member)) {
+      return replyV2(message, v2Notice(`${cross}   only admins or the server owner can configure staff/mod roles.`));
+    }
+    const key = (args[0] || '').toLowerCase();
+    const field = key.startsWith('admin') ? 'mod_admin_role_id' : key.startsWith('mod') ? 'mod_role_id' : 'staff_role_id';
+    const label = key.startsWith('admin') ? 'mod admin role' : key.startsWith('mod') ? 'moderator role' : 'staff role';
+    const arg = (args[1] || '').trim();
+    if (!arg) {
+      return replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}conf ${key} <@role|clear>\``));
+    }
+    if (['clear', 'off', 'none', 'reset'].includes(arg.toLowerCase())) {
+      DB.setConfigField(gid, field, undefined);
+      return replyV2(message, v2Notice(`${check}   cleared the **${label}**.`));
+    }
+    const role = message.mentions.roles?.first() || message.guild.roles.cache.get(arg.replace(/[<@&>]/g, ''));
+    if (!role || role.id === gid || role.managed) {
+      return replyV2(message, v2Notice(`${cross}   mention a valid assignable role (or \`clear\`).`));
+    }
+    DB.setConfigField(gid, field, role.id);
+    return replyV2(message, v2Notice(`${check}   **${label}** set to <@&${role.id}>.`), { allowedMentions: { parse: [] } });
+  }
+
   if ((command === 'conf' || command === 'config') && (args[0] || '').toLowerCase() === 'welcome') {
     if (!isOwnerOrAdmin(message.member)) {
       return replyV2(message, v2Notice(`${cross}   only admins or the owner can toggle welcome messages.`));
