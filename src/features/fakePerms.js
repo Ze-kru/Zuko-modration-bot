@@ -4,7 +4,7 @@ const { PermissionFlagsBits: P } = require('discord.js');
 const DB = require('../../db');
 const { OWNER_ID, EMOJIS, DEFAULT_EMBED_COLOR } = require('../constants');
 const {
-  v2Text, v2Separator, v2Container, v2ModPanel, v2Notice, replyV2,
+  v2ModPanel, v2Notice, replyV2,
 } = require('../v2');
 
 // Bleed-compatible Fake Permission catalog
@@ -214,7 +214,7 @@ function canManageFakePerms(member) {
 
 function replyOwnerOnlyFakePerm(target, cfg) {
   return replyV2(target, v2Notice(
-    `${emojiOf(cfg, 'lock')}   only the **server owner** or **bot owner** can manage fake permissions.`
+    `${emojiOf(cfg, 'modLock')}   only the **server owner** or **bot owner** can manage fake permissions.`
   ), { ephemeral: true });
 }
 
@@ -257,14 +257,14 @@ function buildFakePermOverview(guild, cfg, filterTarget = null) {
     const map = filterTarget.kind === 'user' ? userMap : roleMap;
     const list = Array.isArray(map[filterTarget.id]) ? map[filterTarget.id] : [];
     const mention = filterTarget.kind === 'user' ? `<@${filterTarget.id}>` : `<@&${filterTarget.id}>`;
-    return v2ModPanel([
-      v2Text(`${key}   **fake permissions**  ·  ${mention}`),
-      v2Separator(false, 1),
-      v2Text(
+    return v2ModPanel({
+      title: `${key}   **fake permissions**  ·  ${mention}`,
+      body:
         `${sp}   **assigned (${list.length})**\n` +
-        `${formatPermBadges(list)}`
-      ),
-    ], `bot-only permissions · does not modify discord role settings`, resolveColor(cfg));
+        `${formatPermBadges(list)}`,
+      footer: 'bot-only permissions · does not modify discord role settings',
+      accentColor: resolveColor(cfg),
+    });
   }
 
   const roleLines = Object.entries(roleMap)
@@ -276,26 +276,24 @@ function buildFakePermOverview(guild, cfg, filterTarget = null) {
     .map(([uid, arr]) => `▸ <@${uid}>\n  ${formatPermBadges(arr)}`);
 
   const sections = [
-    v2Text(
-      `${key}   **fake permissions**\n` +
-      `-# grant zuko-only permissions to roles or users without real discord permissions`
-    ),
-    v2Separator(false, 1),
-    v2Text(
-      `${sp}   **roles (${roleLines.length})**\n` +
-      (roleLines.length ? roleLines.join('\n') : '*no role fake permissions configured*')
-    ),
+    `${sp}   **roles (${roleLines.length})**\n` +
+    (roleLines.length ? roleLines.join('\n') : '*no role fake permissions configured*'),
   ];
 
   if (userLines.length) {
-    sections.push(v2Separator(false, 1));
-    sections.push(v2Text(
+    sections.push(
       `${sp}   **users (${userLines.length})**\n` +
       userLines.join('\n')
-    ));
+    );
   }
 
-  return v2ModPanel(sections, `use /fakeperm perms to see available permission keys`, resolveColor(cfg));
+  return v2ModPanel({
+    title: `${key}   **fake permissions**`,
+    subtitle: 'grant zuko-only permissions to roles or users without real discord permissions',
+    sections,
+    footer: 'use /fakeperm perms to see available permission keys',
+    accentColor: resolveColor(cfg),
+  });
 }
 
 function buildFakePermCatalog(cfg) {
@@ -304,11 +302,13 @@ function buildFakePermCatalog(cfg) {
   const lines = Object.entries(FAKE_PERM_DEFS).map(
     ([id, meta]) => `${sp}   \`${id}\`  —  ${meta.desc}`
   );
-  return v2ModPanel([
-    v2Text(`${key}   **available fake permissions**\n-# bleed-style zuko-only permissions`),
-    v2Separator(false, 1),
-    v2Text(lines.join('\n')),
-  ], `example: /fakeperm add role:@Mod permissions:ban_members, kick_members, jail`, resolveColor(cfg));
+  return v2ModPanel({
+    title: `${key}   **available fake permissions**`,
+    subtitle: 'bleed-style zuko-only permissions',
+    body: lines.join('\n'),
+    footer: 'example: /fakeperm add role:@Mod permissions:ban_members, kick_members, jail',
+    accentColor: resolveColor(cfg),
+  });
 }
 
 async function handleFakePermAction({ target, guild, actor, mode, targetRole, targetUser, permsRaw }) {
@@ -343,11 +343,12 @@ async function handleFakePermAction({ target, guild, actor, mode, targetRole, ta
 
   if (mode === 'clear') {
     mutateTargetFakePerms(guild.id, chosen.kind, chosen.id, 'clear', []);
-    return replyV2(target, v2ModPanel([
-      v2Text(`${keyEmoji}   **fake permissions cleared**`),
-      v2Separator(false, 1),
-      v2Text(`${check}   removed all fake permissions from ${chosen.mention}.`),
-    ], `bot-only permissions updated`, resolveColor(cfg)));
+    return replyV2(target, v2ModPanel({
+      title: `${keyEmoji}   **fake permissions cleared**`,
+      body: `${check}   removed all fake permissions from ${chosen.mention}.`,
+      footer: 'bot-only permissions updated',
+      accentColor: resolveColor(cfg),
+    }), { allowedMentions: { parse: [] } });
   }
 
   const { valid, invalid } = parseFakePermInput(permsRaw);
@@ -361,14 +362,14 @@ async function handleFakePermAction({ target, guild, actor, mode, targetRole, ta
   const verb = mode === 'add' ? 'granted' : 'revoked';
   const warnNote = invalid.length ? `\n-# ignored unknown: ${invalid.map(x => `\`${x}\``).join(', ')}` : '';
 
-  return replyV2(target, v2ModPanel([
-    v2Text(`${keyEmoji}   **fake permissions ${verb}**  ·  ${chosen.mention}`),
-    v2Separator(false, 1),
-    v2Text(
+  return replyV2(target, v2ModPanel({
+    title: `${keyEmoji}   **fake permissions ${verb}**  ·  ${chosen.mention}`,
+    body:
       `${check}   **${verb}**  ·  ${formatPermBadges(valid)}\n` +
-      `▸ **current**  ·  ${formatPermBadges(updated)}${warnNote}`
-    ),
-  ], `managed by ${actor.user?.tag || actor.id}`, resolveColor(cfg)));
+      `▸ **current**  ·  ${formatPermBadges(updated)}${warnNote}`,
+    footer: `managed by ${actor.user?.tag || actor.id}`,
+    accentColor: resolveColor(cfg),
+  }), { allowedMentions: { parse: [] } });
 }
 
 async function handleFakePermSlash(client, interaction) {

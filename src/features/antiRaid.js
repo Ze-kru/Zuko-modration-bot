@@ -4,10 +4,10 @@ const { PermissionFlagsBits: P, ChannelType } = require('discord.js');
 const DB = require('../../db');
 const { logInfo, logWarn } = require('../logger');
 const { fmtDuration, getEmoji, getEmbedColor, isOwner, parseDuration } = require('../utils');
-const { v2ModPanel, v2Text, v2Separator, v2Notice, v2Payload, replyV2, sendV2 } = require('../v2');
+const { v2ModPanel, v2Notice, replyV2, sendV2 } = require('../v2');
 const { logActionCase } = require('./logging');
 
-const DEFAULT_THRESHOLD = 8;
+const DEFAULT_THRESHOLD = 15;
 const DEFAULT_WINDOW_MS = 10_000;
 const DEFAULT_RAID_DURATION_MS = 180_000; // 3m
 
@@ -21,12 +21,12 @@ const activeJoinActions = new Set();
 function getAntiRaidSettings(cfg) {
   return {
     enabled: cfg?.antiraid_enabled === true,
-    threshold: Math.max(3, Math.min(50, Number(cfg?.antiraid_threshold) || DEFAULT_THRESHOLD)),
+    threshold: Math.max(3, Math.min(100, Number(cfg?.antiraid_threshold) || DEFAULT_THRESHOLD)),
     windowMs: Math.max(3_000, Math.min(120_000, Number(cfg?.antiraid_window_ms) || DEFAULT_WINDOW_MS)),
-    punishment: ['kick', 'ban', 'lockdown'].includes(cfg?.antiraid_punishment) ? cfg.antiraid_punishment : 'kick',
+    punishment: ['none', 'kick', 'ban', 'lockdown'].includes(cfg?.antiraid_punishment) ? cfg.antiraid_punishment : 'kick',
     raidDurationMs: Math.max(30_000, Math.min(3_600_000, Number(cfg?.antiraid_duration_ms) || DEFAULT_RAID_DURATION_MS)),
     minAccountAgeDays: Math.max(0, Math.min(365, Number(cfg?.antiraid_min_age_days) || 0)),
-    newAccountAction: ['kick', 'ban'].includes(cfg?.antiraid_age_action) ? cfg.antiraid_age_action : 'kick',
+    newAccountAction: ['none', 'kick', 'ban'].includes(cfg?.antiraid_age_action) ? cfg.antiraid_age_action : 'kick',
     kickNoAvatar: cfg?.antiraid_no_avatar === true,
     dmOwner: cfg?.antiraid_dm_owner !== false,
     logChannelId: cfg?.antiraid_log_channel_id || cfg?.antinuke_log_channel_id || cfg?.logs_actions_channel_id || null,
@@ -105,18 +105,19 @@ async function unlockRaidChannels(guild, lockedIds, reason) {
 
 async function sendAntiRaidAlert(guild, title, bodyLines, settings, footerText = 'zuko anti-raid protection') {
   const cfg = DB.getConfig(guild.id);
-  const shield = getEmoji(cfg, 'shield');
-  const payload = v2Payload([v2ModPanel([
-    v2Text(`${shield}   **${title}**`),
-    v2Separator(false, 1),
-    v2Text(bodyLines.join('\n')),
-  ], footerText, getEmbedColor(cfg))]);
+  const shield = getEmoji(cfg, 'modShield');
+  const components = v2ModPanel({
+    title: `${shield}   **${title}**`,
+    body: bodyLines.join('\n'),
+    footer: footerText,
+    accentColor: getEmbedColor(cfg),
+  });
 
   if (settings.logChannelId) {
     const ch = guild.channels.cache.get(settings.logChannelId)
       || await guild.channels.fetch(settings.logChannelId).catch(() => null);
     if (ch?.isTextBased?.()) {
-      await sendV2(ch, payload).catch(() => {});
+      await sendV2(ch, components, { allowedMentions: { parse: [] }, guildId: guild.id }).catch(() => {});
     }
   }
 
@@ -124,7 +125,7 @@ async function sendAntiRaidAlert(guild, title, bodyLines, settings, footerText =
     const ownerUser = guild.client.users.cache.get(guild.ownerId)
       || await guild.client.users.fetch(guild.ownerId).catch(() => null);
     if (ownerUser) {
-      await sendV2(ownerUser, payload).catch(() => {});
+      await sendV2(ownerUser, components, { allowedMentions: { parse: [] }, guildId: guild.id }).catch(() => {});
     }
   }
 }
@@ -198,11 +199,11 @@ async function activateRaidMode(guild, { reason, punishment = null, durationMs =
 
   logWarn('ANTIRAID', `${guild.name} (${guild.id}) raid mode ACTIVATED: ${reason} -> ${chosenPunishment}`);
 
-  const warnEmoji = getEmoji(cfg, 'warn');
+  const warnEmoji = getEmoji(cfg, 'modWarn');
   const sp = getEmoji(cfg, 'sparkle');
   const lines = [
     `${warnEmoji}   **reason**  ·  ${reason}`,
-    `${sp}   **action**  ·  \`${chosenPunishment}\`${lockedChannelIds.length ? ` *(${lockedChannelIds.length} channels locked)*` : ''}`,
+    `${sp}   **action**  ·  \`${chosenPunishment}\`${lockedChannelIds.length ? ` *(${lockedChannelIds.length} channels locked)*` : ''}${chosenPunishment === 'none' ? ' *(alert only — no kicks/bans)*' : ''}`,
     `${sp}   **duration**  ·  ${dur > 0 ? fmtDuration(dur) : 'until manually disabled'}`,
   ];
   if (punishedCount > 0) {
@@ -302,7 +303,11 @@ async function handleMemberJoinAntiRaid(member) {
         durationMs: settings.raidDurationMs,
         initialMembers: burstMembers,
       });
-      return { blocked: settings.punishment !== 'lockdown', reason: 'mass_join', action: settings.punishment };
+      return {
+        blocked: settings.punishment === 'kick' || settings.punishment === 'ban',
+        reason: 'mass_join',
+        action: settings.punishment,
+      };
     }
   }
 
@@ -312,8 +317,10 @@ async function handleMemberJoinAntiRaid(member) {
     const minAgeMs = settings.minAccountAgeDays * 86_400_000;
     if (ageMs < minAgeMs) {
       const reason = `Account younger than ${settings.minAccountAgeDays}d (age: ${fmtDuration(ageMs)})`;
-      const ok = await punishRaiderMember(member, settings.newAccountAction, `Anti-Raid age gate: ${reason}`);
-      if (ok) {
+      const ok = settings.newAccountAction === 'none'
+        ? false
+        : await punishRaiderMember(member, settings.newAccountAction, `Anti-Raid age gate: ${reason}`);
+      if (ok || settings.newAccountAction === 'none') {
         const sp = getEmoji(cfg, 'sparkle');
         await sendAntiRaidAlert(guild, 'anti-raid age gate triggered', [
           `${sp}   **member**  ·  <@${member.id}> (${member.user?.tag || member.id})`,
@@ -328,7 +335,9 @@ async function handleMemberJoinAntiRaid(member) {
   // 4. Default avatar gate
   if (settings.enabled && settings.kickNoAvatar && member.user && !member.user.avatar) {
     const reason = 'Default Discord avatar blocked while no-avatar gate is enabled';
-    const ok = await punishRaiderMember(member, settings.newAccountAction, `Anti-Raid: ${reason}`);
+    const ok = settings.newAccountAction === 'none'
+      ? false
+      : await punishRaiderMember(member, settings.newAccountAction, `Anti-Raid: ${reason}`);
     return { blocked: ok, reason: 'no_avatar', action: settings.newAccountAction };
   }
 
@@ -339,7 +348,7 @@ function buildAntiRaidStatusPanel(guild, cfg = null) {
   cfg = cfg || DB.getConfig(guild.id);
   const s = getAntiRaidSettings(cfg);
   const st = getRaidState(guild.id);
-  const shield = getEmoji(cfg, 'shield');
+  const shield = getEmoji(cfg, 'modShield');
   const sp = getEmoji(cfg, 'sparkle');
   const check = getEmoji(cfg, 'check');
   const cross = getEmoji(cfg, 'cross');
@@ -355,11 +364,13 @@ function buildAntiRaidStatusPanel(guild, cfg = null) {
     `${sp}   **whitelisted users**  ·  ${s.whitelistIds.length ? s.whitelistIds.map(id => `<@${id}>`).join(', ') : '*none*'}`,
   ];
 
-  return v2ModPanel([
-    v2Text(`${shield}   **anti-raid configuration**\n-# bleed-style mass-join & new-account protection`),
-    v2Separator(false, 1),
-    v2Text(lines.join('\n')),
-  ], `use /conf antiraid config, state, or whitelist to adjust`, getEmbedColor(cfg));
+  return v2ModPanel({
+    title: `${shield}   **anti-raid configuration**`,
+    subtitle: 'bleed-style mass-join & new-account protection',
+    body: lines.join('\n'),
+    footer: 'use /conf antiraid config, state, or whitelist to adjust',
+    accentColor: getEmbedColor(cfg),
+  });
 }
 
 async function handleAntiRaidSlash(interaction) {
@@ -367,13 +378,14 @@ async function handleAntiRaidSlash(interaction) {
   const sub = interaction.options.getSubcommand();
   let cfg = DB.getConfig(guild.id);
   const check = getEmoji(cfg, 'check');
-  const shield = getEmoji(cfg, 'shield');
+  const shield = getEmoji(cfg, 'modShield');
 
   if (sub === 'status') {
-    return replyV2(interaction, buildAntiRaidStatusPanel(guild, cfg), { ephemeral: true });
+    return replyV2(interaction, buildAntiRaidStatusPanel(guild, cfg), { ephemeral: true, allowedMentions: { parse: [] } });
   }
 
   if (sub === 'state') {
+    await interaction.deferReply({ ephemeral: true }).catch(() => {});
     const active = interaction.options.getBoolean('active', true);
     const action = interaction.options.getString('action');
     const durRaw = interaction.options.getString('duration');
@@ -386,11 +398,12 @@ async function handleAntiRaidSlash(interaction) {
         durationMs: durMs || 0,
         triggeredBy: interaction.user.id,
       });
-      return replyV2(interaction, v2ModPanel([
-        v2Text(`${shield}   **raid mode enabled**`),
-        v2Separator(false, 1),
-        v2Text(`${check}   anti-raid shield is now **active**${action ? ` (\`${action}\`)` : ''}.`),
-      ], `run /conf antiraid state active:false to lift`, getEmbedColor(cfg)), { ephemeral: true });
+      return replyV2(interaction, v2ModPanel({
+        title: `${shield}   **raid mode enabled**`,
+        body: `${check}   anti-raid shield is now **active**${action ? ` (\`${action}\`)` : ''}.`,
+        footer: 'run /conf antiraid state active:false to lift',
+        accentColor: getEmbedColor(cfg),
+      }), { ephemeral: true });
     } else {
       const lifted = await deactivateRaidMode(guild, 'Manually disabled by owner/admin', interaction.user.id);
       return replyV2(interaction, v2Notice(
@@ -445,16 +458,16 @@ async function handleAntiRaidSlash(interaction) {
 async function handleAntiRaidPrefix(message, args, cfg) {
   const sub = String(args[0] || 'status').toLowerCase();
   const check = getEmoji(cfg, 'check');
-  const shield = getEmoji(cfg, 'shield');
+  const shield = getEmoji(cfg, 'modShield');
 
   if (['on', 'enable', 'enabled', 'true'].includes(sub)) {
     cfg = DB.setConfigField(message.guild.id, 'antiraid_enabled', true);
-    return replyV2(message, buildAntiRaidStatusPanel(message.guild, cfg));
+    return replyV2(message, buildAntiRaidStatusPanel(message.guild, cfg), { allowedMentions: { parse: [] } });
   }
   if (['off', 'disable', 'disabled', 'false'].includes(sub)) {
     cfg = DB.setConfigField(message.guild.id, 'antiraid_enabled', false);
     await deactivateRaidMode(message.guild, 'Anti-Raid disabled via prefix', message.author.id).catch(() => {});
-    return replyV2(message, buildAntiRaidStatusPanel(message.guild, cfg));
+    return replyV2(message, buildAntiRaidStatusPanel(message.guild, cfg), { allowedMentions: { parse: [] } });
   }
   if (['raid', 'raidmode', 'state', 'lock', 'lift'].includes(sub)) {
     const next = String(args[1] || (sub === 'lift' ? 'off' : 'on')).toLowerCase();
@@ -462,21 +475,21 @@ async function handleAntiRaidPrefix(message, args, cfg) {
       const lifted = await deactivateRaidMode(message.guild, 'Manually lifted', message.author.id);
       return replyV2(message, v2Notice(lifted ? `${check}   raid mode disabled.` : `${check}   raid mode is not active.`));
     }
-    const modeAction = ['kick', 'ban', 'lockdown'].includes(String(args[2] || '').toLowerCase()) ? args[2].toLowerCase() : null;
+    const modeAction = ['none', 'kick', 'ban', 'lockdown'].includes(String(args[2] || '').toLowerCase()) ? args[2].toLowerCase() : null;
     await activateRaidMode(message.guild, {
       reason: 'Manual raid mode enabled',
       punishment: modeAction || undefined,
       durationMs: 0,
       triggeredBy: message.author.id,
     });
-    return replyV2(message, v2ModPanel([
-      v2Text(`${shield}   **raid mode enabled**`),
-      v2Separator(false, 1),
-      v2Text(`${check}   anti-raid shield active. run \`-antiraid lift\` to restore.`),
-    ], null, getEmbedColor(cfg)));
+    return replyV2(message, v2ModPanel({
+      title: `${shield}   **raid mode enabled**`,
+      body: `${check}   anti-raid shield active. run \`-antiraid lift\` to restore.`,
+      accentColor: getEmbedColor(cfg),
+    }));
   }
 
-  return replyV2(message, buildAntiRaidStatusPanel(message.guild, cfg));
+  return replyV2(message, buildAntiRaidStatusPanel(message.guild, cfg), { allowedMentions: { parse: [] } });
 }
 
 module.exports = {

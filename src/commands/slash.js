@@ -263,6 +263,7 @@ function buildSlashCommands(cfg = null) {
           { name: 'Jail Actor', value: 'jail' },
         ))
         .addChannelOption(o => o.setName('log_channel').setDescription('Dedicated Anti-Nuke alert channel (defaults to Actions Log)').addChannelTypes(...TEXT_CH))
+        .addBooleanOption(o => o.setName('revert').setDescription('Automatically revert nuker changes (restore roles/channels/unban, default True)'))
         .addBooleanOption(o => o.setName('dm_owner').setDescription('DM the server owner when Anti-Nuke triggers (default True)'))
       )
       .addSubcommand(s => s
@@ -294,6 +295,7 @@ function buildSlashCommands(cfg = null) {
         .setDescription('Manually turn Raid Mode on or off (can lock public channels or auto-kick/ban joins)')
         .addBooleanOption(o => o.setName('active').setDescription('True = enable Raid Mode now, False = lift Raid Mode').setRequired(true))
         .addStringOption(o => o.setName('action').setDescription('Action while Raid Mode is active').addChoices(
+          { name: 'No Punishment (Alert / Log Only)', value: 'none' },
           { name: 'Kick New Joins', value: 'kick' },
           { name: 'Ban New Joins', value: 'ban' },
           { name: 'Lockdown Public Channels', value: 'lockdown' },
@@ -304,9 +306,10 @@ function buildSlashCommands(cfg = null) {
         .setName('config')
         .setDescription('Configure mass-join threshold, punishment, account age gate & alert log')
         .addBooleanOption(o => o.setName('enabled').setDescription('Enable or disable automatic Anti-Raid detection'))
-        .addIntegerOption(o => o.setName('threshold').setDescription('Joins within window before triggering raid mode (3-50, default 8)').setMinValue(3).setMaxValue(50))
+        .addIntegerOption(o => o.setName('threshold').setDescription('Joins within window before triggering raid mode (3-100, default 15)').setMinValue(3).setMaxValue(100))
         .addIntegerOption(o => o.setName('window_seconds').setDescription('Join burst window in seconds (3-120, default 10)').setMinValue(3).setMaxValue(120))
         .addStringOption(o => o.setName('punishment').setDescription('Action when mass-join raid triggers').addChoices(
+          { name: 'No Punishment (Alert / Log Only)', value: 'none' },
           { name: 'Kick Raiders (Default)', value: 'kick' },
           { name: 'Ban Raiders', value: 'ban' },
           { name: 'Lockdown Public Channels', value: 'lockdown' },
@@ -314,6 +317,7 @@ function buildSlashCommands(cfg = null) {
         .addStringOption(o => o.setName('raid_duration').setDescription('How long auto-raid mode stays active (e.g. 3m, 10m)'))
         .addIntegerOption(o => o.setName('min_account_age_days').setDescription('Minimum Discord account age in days (0 = off)').setMinValue(0).setMaxValue(365))
         .addStringOption(o => o.setName('age_action').setDescription('Action on accounts below min age').addChoices(
+          { name: 'No Punishment (Alert Only)', value: 'none' },
           { name: 'Kick', value: 'kick' },
           { name: 'Ban', value: 'ban' },
         ))
@@ -722,7 +726,7 @@ async function handleSetupSlash(interaction) {
         body:
           `**status**  ·  ${s.enabled ? `${check} active` : `${cross} disabled`}\n` +
           `**trigger**  ·  \`${s.threshold}\` actions in \`${Math.round(s.windowMs / 1000)}s\` *(mass ban, mass kick, role del, channel del)*\n` +
-          `**punishment**  ·  **${s.punishment}**  |  **dm owner**  ·  \`${s.dmOwner ? 'yes' : 'no'}\`\n` +
+          `**punishment**  ·  **${s.punishment}**  |  **auto-revert**  ·  \`${s.revert ? 'on' : 'off'}\`  |  **dm owner**  ·  \`${s.dmOwner ? 'yes' : 'no'}\`\n` +
           `**alert channel**  ·  ${s.logChannelId ? `<#${s.logChannelId}>` : '*actions log not set*'}\n\n` +
           `**whitelisted users/bots**  ·  ${wlUsers}\n` +
           `**whitelisted roles**  ·  ${wlRoles}`,
@@ -737,6 +741,7 @@ async function handleSetupSlash(interaction) {
       const windowSec = interaction.options.getInteger('window_sec');
       const punishment = interaction.options.getString('punishment');
       const logCh = interaction.options.getChannel('log_channel');
+      const revert = interaction.options.getBoolean('revert');
       const dmOwner = interaction.options.getBoolean('dm_owner');
 
       if (enabled !== null) DB.setConfigField(gid, 'antinuke_enabled', enabled);
@@ -744,11 +749,12 @@ async function handleSetupSlash(interaction) {
       if (windowSec !== null) DB.setConfigField(gid, 'antinuke_window_ms', windowSec * 1000);
       if (punishment) DB.setConfigField(gid, 'antinuke_punishment', punishment);
       if (logCh) DB.setConfigField(gid, 'antinuke_log_channel_id', logCh.id);
+      if (revert !== null) DB.setConfigField(gid, 'antinuke_revert', revert);
       if (dmOwner !== null) DB.setConfigField(gid, 'antinuke_dm_owner', dmOwner);
 
       const s = getAntiNukeSettings(DB.getConfig(gid));
       return replyV2(interaction, v2Notice(
-        `${check}   anti-nuke updated  ·  **${s.enabled ? 'active' : 'disabled'}** | \`${s.threshold}\` actions / \`${Math.round(s.windowMs / 1000)}s\` | punishment **${s.punishment}**`
+        `${check}   anti-nuke updated  ·  **${s.enabled ? 'active' : 'disabled'}** | \`${s.threshold}\` actions / \`${Math.round(s.windowMs / 1000)}s\` | punishment **${s.punishment}** | revert **${s.revert ? 'on' : 'off'}**`
       ), { ephemeral: true });
     }
 

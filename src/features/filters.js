@@ -4,7 +4,7 @@ const { PermissionFlagsBits: P } = require('discord.js');
 const DB = require('../../db');
 const { logInfo, logWarn } = require('../logger');
 const { fmtDuration, parseDuration, getEmoji, getEmbedColor, isOwner, isOwnerOrAdmin } = require('../utils');
-const { v2ModPanel, v2Text, v2Separator, v2Notice, v2Payload, replyV2, sendV2 } = require('../v2');
+const { v2ModPanel, v2Notice, replyV2, sendV2 } = require('../v2');
 const { logActionCase } = require('./logging');
 const { hasBypassFilterPerm } = require('./fakePerms');
 
@@ -321,15 +321,16 @@ async function applyFilterPunishment(message, hit, cfg) {
 
   // Chat notice (auto-deletes cleanly after 5s)
   if (s.notifyChat && message.channel?.isTextBased?.()) {
-    const warnEmoji = getEmoji(cfg, hit.module === 'scam' ? 'hazard' : 'shield');
+    const warnEmoji = getEmoji(cfg, hit.module === 'scam' ? 'modHazard' : 'modShield');
     const actionLabel = effectiveAction === 'delete'
       ? 'message removed'
       : `message removed  ·  action: \`${effectiveAction}\``;
-    const noticeMsg = await sendV2(message.channel, v2Payload([v2Notice(
+    const noticeMsg = await sendV2(message.channel, v2Notice(
       `${warnEmoji}   <@${member.id}>  ·  **${hit.module} filter** triggered *(${actionLabel})*`
-    )]), { allowedMentions: { users: [member.id] } }).catch(() => null);
+    ), { allowedMentions: { users: [member.id] }, guildId: guild.id }).catch(() => null);
     if (noticeMsg) {
-      setTimeout(() => noticeMsg.delete().catch(() => {}), 5_000);
+      const delTimer = setTimeout(() => noticeMsg.delete().catch(() => {}), 5_000);
+      if (typeof delTimer.unref === 'function') delTimer.unref();
     }
   }
 
@@ -409,7 +410,7 @@ async function processAutoFilterMessage(message, isEdit = false) {
 function buildFilterStatusPanel(guild, cfg = null) {
   cfg = cfg || DB.getConfig(guild.id);
   const s = getFilterSettings(cfg);
-  const shield = getEmoji(cfg, 'shield');
+  const shield = getEmoji(cfg, 'modShield');
   const sp = getEmoji(cfg, 'sparkle');
   const check = getEmoji(cfg, 'check');
   const cross = getEmoji(cfg, 'cross');
@@ -439,15 +440,13 @@ function buildFilterStatusPanel(guild, cfg = null) {
     `${sp}   **channels**  ·  ${s.exemptChannels.length ? s.exemptChannels.map(id => `<#${id}>`).join(', ') : '*none*'}`,
   ].join('\n');
 
-  return v2ModPanel([
-    v2Text(`${shield}   **auto-filter & scam protection**\n-# bleed-style filters · runs on send & edit`),
-    v2Separator(false, 1),
-    v2Text(modulesText),
-    v2Separator(false, 1),
-    v2Text(configText),
-    v2Separator(false, 1),
-    v2Text(exemptText),
-  ], `use /filter toggle, /filter config, /filter exempt, or -filter`, getEmbedColor(cfg));
+  return v2ModPanel({
+    title: `${shield}   **auto-filter & scam protection**`,
+    subtitle: 'bleed-style filters · runs on send & edit',
+    sections: [modulesText, configText, exemptText],
+    footer: 'use /filter toggle, /filter config, /filter exempt, or -filter',
+    accentColor: getEmbedColor(cfg),
+  });
 }
 
 const MODULE_FIELD_MAP = Object.freeze({
@@ -470,10 +469,10 @@ async function handleFilterSlash(interaction) {
   let cfg = DB.getConfig(guild.id);
   const check = getEmoji(cfg, 'check');
   const cross = getEmoji(cfg, 'cross');
-  const shield = getEmoji(cfg, 'shield');
+  const shield = getEmoji(cfg, 'modShield');
 
   if (sub === 'status') {
-    return replyV2(interaction, buildFilterStatusPanel(guild, cfg), { ephemeral: true });
+    return replyV2(interaction, buildFilterStatusPanel(guild, cfg), { ephemeral: true, allowedMentions: { parse: [] } });
   }
 
   if (sub === 'add') {
@@ -482,11 +481,11 @@ async function handleFilterSlash(interaction) {
     const set = new Set(Array.isArray(cfg.filter_words) ? cfg.filter_words : []);
     for (const t of terms) set.add(t);
     cfg = DB.setConfigField(guild.id, 'filter_words', [...set]);
-    return replyV2(interaction, v2ModPanel([
-      v2Text(`${shield}   **filter words updated**`),
-      v2Separator(false, 1),
-      v2Text(`${check}   added ${terms.length} term(s)  ·  total blocked: **${set.size}**`),
-    ], null, getEmbedColor(cfg)), { ephemeral: true });
+    return replyV2(interaction, v2ModPanel({
+      title: `${shield}   **filter words updated**`,
+      body: `${check}   added ${terms.length} term(s)  ·  total blocked: **${set.size}**`,
+      accentColor: getEmbedColor(cfg),
+    }), { ephemeral: true });
   }
 
   if (sub === 'remove') {
@@ -503,15 +502,14 @@ async function handleFilterSlash(interaction) {
     const words = Array.isArray(cfg.filter_words) ? cfg.filter_words : [];
     const domains = Array.isArray(cfg.filter_allowed_domains) ? cfg.filter_allowed_domains : [];
     const invites = Array.isArray(cfg.filter_allowed_invites) ? cfg.filter_allowed_invites : [];
-    return replyV2(interaction, v2ModPanel([
-      v2Text(`${shield}   **filter lists**`),
-      v2Separator(false, 1),
-      v2Text(
+    return replyV2(interaction, v2ModPanel({
+      title: `${shield}   **filter lists**`,
+      body:
         `**blocked words (${words.length})**\n${words.length ? words.map(w => `\`${w}\``).join('  ·  ') : '*none*'}\n\n` +
         `**allowed domains (${domains.length})**\n${domains.length ? domains.map(d => `\`${d}\``).join('  ·  ') : '*none*'}\n\n` +
-        `**allowed invites (${invites.length})**\n${invites.length ? invites.map(c => `\`${c}\``).join('  ·  ') : '*none*'}`
-      ),
-    ], null, getEmbedColor(cfg)), { ephemeral: true });
+        `**allowed invites (${invites.length})**\n${invites.length ? invites.map(c => `\`${c}\``).join('  ·  ') : '*none*'}`,
+      accentColor: getEmbedColor(cfg),
+    }), { ephemeral: true });
   }
 
   if (sub === 'clear') {

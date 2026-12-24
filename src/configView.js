@@ -49,7 +49,7 @@ function buildConfigSectionBody(guildId, tab, cfg) {
     const anWin = Math.round((Number(cfg?.antinuke_window_ms) || 15_000) / 1000);
     const anMode = cfg?.antinuke_punishment || 'strip';
     const arEnabled = cfg?.antiraid_enabled === true;
-    const arThresh = Number(cfg?.antiraid_threshold) || 8;
+    const arThresh = Number(cfg?.antiraid_threshold) || 15;
     const arWin = Math.round((Number(cfg?.antiraid_window_ms) || 10_000) / 1000);
     const filterWords = Array.isArray(cfg?.filter_words) ? cfg.filter_words.length : 0;
     const scamOn = cfg?.filter_scam_enabled !== false;

@@ -9,7 +9,9 @@ const { applyBotPresence, getEmoji } = require('./src/utils');
 const { v2Notice, replyV2 } = require('./src/v2');
 const { reconcileAllModTimers, enforceActiveMuteOnJoin, startModSweeper } = require('./src/features/moderation');
 const { enforceJailAndForcedNickOnJoin, enforceForcedNickOnUpdate } = require('./src/features/modPremium');
-const { recordAntiNukeEvent } = require('./src/features/antiNuke');
+const {
+  recordAntiNukeEvent, snapshotChannel, snapshotRole, channelOverwritesDiffer,
+} = require('./src/features/antiNuke');
 const { handleMemberJoinAntiRaid } = require('./src/features/antiRaid');
 const { processAutoFilterMessage } = require('./src/features/filters');
 const {
@@ -164,9 +166,19 @@ client.on('messageUpdate', async (oldMessage, newMessage) => {
 
 client.on('channelCreate', (channel) => {
   logChannelCreate(channel).catch(() => {});
+  if (channel.guild) {
+    recordAntiNukeEvent(channel.guild, {
+      kind: 'chcreate',
+      auditType: AuditLogEvent.ChannelCreate,
+      targetId: channel.id,
+      targetLabel: `#${channel.name}`,
+      snapshot: { channelId: channel.id },
+    }).catch(() => {});
+  }
 });
 
 client.on('channelDelete', (channel) => {
+  const snap = snapshotChannel(channel);
   logChannelDelete(channel).catch(() => {});
   if (channel.guild) {
     recordAntiNukeEvent(channel.guild, {
@@ -174,30 +186,60 @@ client.on('channelDelete', (channel) => {
       auditType: AuditLogEvent.ChannelDelete,
       targetId: channel.id,
       targetLabel: `#${channel.name}`,
+      snapshot: snap,
     }).catch(() => {});
   }
 });
 
 client.on('channelUpdate', (oldCh, newCh) => {
   logChannelUpdate(oldCh, newCh).catch(() => {});
+  if (newCh?.guild && (oldCh?.name !== newCh.name || channelOverwritesDiffer(oldCh, newCh))) {
+    recordAntiNukeEvent(newCh.guild, {
+      kind: 'chupdate',
+      auditType: AuditLogEvent.ChannelUpdate,
+      targetId: newCh.id,
+      targetLabel: `#${newCh.name}`,
+      snapshot: { channelId: newCh.id, oldData: snapshotChannel(oldCh) },
+    }).catch(() => {});
+  }
 });
 
 client.on('roleCreate', (role) => {
   logRoleChange(role.guild, 'create', role).catch(() => {});
+  if (role.guild && !role.managed) {
+    recordAntiNukeEvent(role.guild, {
+      kind: 'rolecreate',
+      auditType: AuditLogEvent.RoleCreate,
+      targetId: role.id,
+      targetLabel: `@${role.name}`,
+      snapshot: { roleId: role.id },
+    }).catch(() => {});
+  }
 });
 
 client.on('roleDelete', (role) => {
+  const snap = snapshotRole(role);
   logRoleChange(role.guild, 'delete', role).catch(() => {});
   recordAntiNukeEvent(role.guild, {
     kind: 'roledel',
     auditType: AuditLogEvent.RoleDelete,
     targetId: role.id,
     targetLabel: `@${role.name}`,
+    snapshot: snap,
   }).catch(() => {});
 });
 
 client.on('roleUpdate', (oldRole, newRole) => {
   logRoleChange(newRole.guild, 'update', newRole, oldRole).catch(() => {});
+  if (newRole?.guild && !newRole.managed && (oldRole?.name !== newRole.name || !oldRole?.permissions?.equals?.(newRole.permissions))) {
+    recordAntiNukeEvent(newRole.guild, {
+      kind: 'roleupdate',
+      auditType: AuditLogEvent.RoleUpdate,
+      targetId: newRole.id,
+      targetLabel: `@${newRole.name}`,
+      snapshot: { roleId: newRole.id, oldData: snapshotRole(oldRole) },
+    }).catch(() => {});
+  }
 });
 
 client.on('inviteCreate', (invite) => {
