@@ -117,6 +117,12 @@ function renderFullDashboardHtml(initialData, authParams, initialSection = 'over
   .dc-code { background: #1e1f22; padding: 1px 5px; border-radius: 4px; font-family: ui-monospace, monospace; font-size: 12px; }
   .dc-mention { background: rgba(88,101,242,.28); color: #c9cdfb; padding: 0 4px; border-radius: 3px; font-weight: 500; }
   .dc-quote { border-left: 3px solid #4e5058; padding-left: 8px; color: #b5bac1; margin: 2px 0; display: block; }
+  .dc-btn-row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  .dc-select-box { margin-top: 8px; background: #1e1f22; border: 1px solid #3f4147; border-radius: 6px; overflow: hidden; }
+  .dc-select-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 11px; font-size: 13px; color: #b5bac1; border-bottom: 1px solid #2b2d31; }
+  .dc-select-opt { display: flex; align-items: center; gap: 8px; padding: 7px 11px; font-size: 12.5px; color: #dbdee1; border-bottom: 1px solid #26282d; }
+  .dc-select-opt:last-child { border-bottom: none; }
+  .dc-select-opt small { display: block; font-size: 11px; color: #949ba4; }
   .toast { position: fixed; right: 20px; bottom: 20px; background: #1f2229; border: 1px solid #4b5060; color: #fff; padding: 11px 16px; border-radius: 10px; font-size: 13px; font-weight: 600; display: none; z-index: 90; box-shadow: 0 10px 30px rgba(0,0,0,.45); }
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
   th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
@@ -1224,25 +1230,92 @@ function renderTicketMulti() {
   }
   const panelPills = '<div class="pills" id="mp_panels">' + DATA.ticketConfig.panels.map(p => {
     const on = (m.panel_ids || []).includes(p.id);
-    return '<div class="pill ' + (on?'on':'') + '" data-id="' + h(p.id) + '" onclick="this.classList.toggle(\\'on\\')">' + h(p.name) + '</div>';
+    return '<div class="pill ' + (on?'on':'') + '" data-id="' + h(p.id) + '" onclick="this.classList.toggle(\\'on\\');updateMultiPanelPreview()">' + h(p.name) + '</div>';
   }).join('') + '</div>';
 
   return '<div class="split"><div><div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h3 style="margin:0">Multi-Panels</h3><button class="btn primary" onclick="createMultiPanel()">+ New Multi-Panel</button></div>' + listHtml + '</div>'
     + '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><h3 style="margin:0">Edit: ' + h(m.name) + '</h3>'
     + '<button class="btn danger" onclick="deleteMultiPanel(\\'' + h(m.id) + '\\')">Delete</button></div>'
-    + '<div class="row2"><div class="field"><label>Name</label><input id="mp_name" type="text" value="' + h(m.name) + '"></div>'
-    + '<div class="field"><label>Style</label><select id="mp_layout"><option value="buttons"' + (m.layout==='buttons'?' selected':'') + '>Buttons Grid</option><option value="select"' + (m.layout==='select'?' selected':'') + '>Dropdown Menu</option></select></div></div>'
+    + '<div class="row2"><div class="field"><label>Name</label><input id="mp_name" type="text" value="' + h(m.name) + '" oninput="updateMultiPanelPreview()"></div>'
+    + '<div class="field"><label>Style</label><select id="mp_layout" onchange="updateMultiPanelPreview()"><option value="buttons"' + (m.layout==='buttons'?' selected':'') + '>Buttons Grid</option><option value="select"' + (m.layout==='select'?' selected':'') + '>Dropdown Menu</option></select></div></div>'
     + '<div class="field"><label>Child Panels Included</label>' + panelPills + '</div>'
-    + '<div class="row2"><div class="field"><label>Title</label><input id="mp_title" type="text" value="' + h(m.title) + '"></div>'
-    + '<div class="field"><label>Color Hex</label><input id="mp_color" type="text" value="' + h(m.panel_color) + '"></div></div>'
-    + '<div class="field"><label>Subtitle</label><input id="mp_sub" type="text" value="' + h(m.subtitle) + '"></div>'
-    + '<div class="field"><label>Body</label><textarea id="mp_body">' + h(m.body) + '</textarea></div>'
-    + '<div class="row2"><div class="field"><label>Dropdown Placeholder</label><input id="mp_ph" type="text" value="' + h(m.placeholder) + '"></div>'
-    + '<div class="field"><label>Footer</label><input id="mp_foot" type="text" value="' + h(m.footer) + '"></div></div>'
-    + '<div class="field"><label>Banner URL</label><input id="mp_img" type="url" value="' + h(m.image_url) + '"></div>'
+    + '<div class="row2"><div class="field"><label>Title</label><input id="mp_title" type="text" value="' + h(m.title) + '" oninput="updateMultiPanelPreview()"></div>'
+    + '<div class="field"><label>Color Hex</label><input id="mp_color" type="text" placeholder="' + h(DATA.appearance.embed_color) + '" value="' + h(m.panel_color) + '" oninput="updateMultiPanelPreview()"></div></div>'
+    + '<div class="field"><label>Subtitle</label><input id="mp_sub" type="text" value="' + h(m.subtitle) + '" oninput="updateMultiPanelPreview()"></div>'
+    + '<div class="field"><label>Body</label><textarea id="mp_body" oninput="updateMultiPanelPreview()">' + h(m.body) + '</textarea></div>'
+    + '<div class="row2"><div class="field"><label>Dropdown Placeholder</label><input id="mp_ph" type="text" value="' + h(m.placeholder) + '" oninput="updateMultiPanelPreview()"></div>'
+    + '<div class="field"><label>Footer</label><input id="mp_foot" type="text" value="' + h(m.footer) + '" oninput="updateMultiPanelPreview()"></div></div>'
+    + '<div class="field"><label>Banner URL</label><input id="mp_img" type="url" value="' + h(m.image_url) + '" oninput="updateMultiPanelPreview()"></div>'
     + '<button class="btn primary" onclick="saveMultiPanel()">Save Multi-Panel</button></div></div>'
+    + '<div style="position:sticky;top:84px"><div class="card"><h3>Live Multi-Panel Preview</h3>'
+    + '<div class="dc-wrap"><div class="dc-bot"><span>Zuko</span><span class="dc-app">APP</span></div>'
+    + '<div class="dc-v2" id="dcMultiPreviewBox"><div class="dc-title" id="mpvTitle"></div><div class="dc-sub" id="mpvSub"></div><div class="dc-body" id="mpvBody"></div><img class="dc-img" id="mpvImg" alt="Multi-panel banner"><div class="dc-footer" id="mpvFoot"></div><div id="mpvControls"></div></div></div></div>'
     + '<div class="card"><h3>Deploy Multi-Panel</h3><div class="field"><label>Target Channel</label>' + chSelect('mp_deploy_ch', m.posted_channel_id, 'Pick channel...') + '</div>'
-    + '<button class="btn primary" style="width:100%;justify-content:center" onclick="deployCurrentMultiPanel()">Post / Update Multi-Panel</button></div></div>';
+    + '<button class="btn primary" style="width:100%;justify-content:center" onclick="deployCurrentMultiPanel()">Post / Update Multi-Panel</button></div></div></div>';
+}
+
+function updateMultiPanelPreview() {
+  const box = document.getElementById('dcMultiPreviewBox');
+  if (!box) return;
+  const col = (document.getElementById('mp_color')?.value || '').trim() || DATA.appearance.embed_color;
+  box.style.borderLeftColor = /^#?[0-9a-f]{6}$/i.test(col) ? (col.startsWith('#') ? col : '#' + col) : '#18191c';
+
+  const mailHtml = renderEmojiHtml('modMail');
+  const title = document.getElementById('mp_title')?.value || document.getElementById('mp_name')?.value || 'support center';
+  document.getElementById('mpvTitle').innerHTML = (mailHtml ? mailHtml + '&nbsp;&nbsp;' : '') + renderDiscordRich(title);
+
+  const sub = document.getElementById('mp_sub')?.value || '';
+  document.getElementById('mpvSub').style.display = sub ? 'block' : 'none';
+  document.getElementById('mpvSub').innerHTML = renderDiscordRich(sub);
+
+  document.getElementById('mpvBody').innerHTML = renderDiscordRich(document.getElementById('mp_body')?.value || 'select a category below to open a ticket.');
+
+  const imgEl = document.getElementById('mpvImg');
+  const imgUrl = (document.getElementById('mp_img')?.value || '').trim();
+  if (imgEl) {
+    if (imgUrl.startsWith('http://') || imgUrl.startsWith('https://')) { imgEl.src = imgUrl; imgEl.style.display = 'block'; }
+    else { imgEl.style.display = 'none'; }
+  }
+
+  const foot = document.getElementById('mp_foot')?.value || '';
+  document.getElementById('mpvFoot').style.display = foot ? 'block' : 'none';
+  document.getElementById('mpvFoot').innerHTML = renderDiscordRich(foot);
+
+  const selectedIds = readPills('mp_panels');
+  const childPanels = selectedIds
+    .map(pid => (DATA.ticketConfig?.panels || []).find(p => p.id === pid))
+    .filter(Boolean)
+    .slice(0, 25);
+
+  const ctrlEl = document.getElementById('mpvControls');
+  const layout = document.getElementById('mp_layout')?.value || 'buttons';
+  if (!ctrlEl) return;
+
+  if (!childPanels.length) {
+    ctrlEl.innerHTML = '<div style="margin-top:8px;font-size:12px;color:#949ba4">Select at least 1 child panel to preview ' + (layout === 'select' ? 'dropdown options' : 'buttons') + '.</div>';
+    return;
+  }
+
+  if (layout === 'select') {
+    const ph = document.getElementById('mp_ph')?.value || 'Choose a ticket category...';
+    const optsHtml = childPanels.map(p => {
+      const em = renderEmojiHtml(p.emoji);
+      const desc = p.description || ('Open a ' + p.name + ' ticket');
+      return '<div class="dc-select-opt">' + (em || '') + '<div><strong>' + h(p.button_label || p.name) + '</strong><small>' + h(desc) + '</small></div></div>';
+    }).join('');
+    ctrlEl.innerHTML = '<div class="dc-select-box"><div class="dc-select-head"><span>' + h(ph) + '</span><span>▾</span></div>' + optsHtml + '</div>';
+  } else {
+    let rowsHtml = '';
+    for (let i = 0; i < childPanels.length; i += 5) {
+      const chunk = childPanels.slice(i, i + 5);
+      rowsHtml += '<div class="dc-btn-row">' + chunk.map(p => {
+        const em = renderEmojiHtml(p.emoji);
+        const st = ['Primary', 'Secondary', 'Success', 'Danger'].includes(p.button_style) ? p.button_style : 'Secondary';
+        return '<button class="dc-btn ' + st + '" type="button">' + (em || '') + '<span>' + h(p.button_label || p.name) + '</span></button>';
+      }).join('') + '</div>';
+    }
+    ctrlEl.innerHTML = rowsHtml;
+  }
 }
 
 async function createMultiPanel() {
@@ -1385,6 +1458,7 @@ function render() {
   else if (SECTION === 'tickets') {
     root.innerHTML = renderTicketsSection();
     if (TICKET_SUB === 'panels') updatePanelPreview();
+    else if (TICKET_SUB === 'multi') updateMultiPanelPreview();
   }
   else if (SECTION === 'welcome') root.innerHTML = renderWelcome();
   else if (SECTION === 'leveling') root.innerHTML = renderLeveling();
