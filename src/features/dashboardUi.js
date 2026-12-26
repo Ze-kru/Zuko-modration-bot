@@ -147,6 +147,9 @@ function renderFullDashboardHtml(initialData, authParams, initialSection = 'over
       <small id="pageSub">Manage every Zuko feature live from one webpage</small>
     </div>
     <div class="btn-row">
+      <span id="authBadge" class="chip"></span>
+      <a id="serversLink" class="btn" href="/" style="display:none">Servers</a>
+      <a id="logoutLink" class="btn" href="/auth/logout" style="display:none">Logout</a>
       <button class="btn" onclick="reloadAll()">Refresh</button>
     </div>
   </div>
@@ -181,7 +184,11 @@ function h(str) {
   return String(str ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
 function qsAuth() {
-  return 'guild=' + encodeURIComponent(AUTH.guild) + '&exp=' + encodeURIComponent(AUTH.exp) + '&sig=' + encodeURIComponent(AUTH.sig);
+  let q = 'guild=' + encodeURIComponent(AUTH.guild);
+  if (AUTH.uid) q += '&uid=' + encodeURIComponent(AUTH.uid);
+  if (AUTH.exp) q += '&exp=' + encodeURIComponent(AUTH.exp);
+  if (AUTH.sig) q += '&sig=' + encodeURIComponent(AUTH.sig);
+  return q;
 }
 function toast(msg, isErr) {
   const el = document.getElementById('toast');
@@ -406,9 +413,10 @@ function renderModeration() {
     + '<div class="card"><h3>Command Access Role Overrides</h3>' + accessHtml + '<button class="btn primary" onclick="saveModeration()">Save Access Rules</button></div>'
     + '</div><div>'
     + '<div class="card"><h3>Staff Mod Action Permissions (/conf action)</h3>' + actionsHtml + '<button class="btn primary" style="margin-top:8px;width:100%;justify-content:center" onclick="saveModeration()">Save Staff Actions</button></div>'
-    + '<div class="card"><h3>Bleed Fake Permissions (Bot-Only)</h3>'
+    + '<div class="card"><h3>Bleed Fake Permissions (Server/Bot Owner Only)</h3>'
+    + (!DATA.auth?.isStrictOwner ? '<p class="sub">Read-only — only the Server Owner or Bot Owner can change Fake Permissions.</p>' : '')
     + '<div class="field"><label>Select Role to Edit Fake Permissions</label>' + roleSelect('fp_role', SELECTED_FP_ROLE_ID, 'Pick a role...', 'onchange="SELECTED_FP_ROLE_ID=this.value;render()"') + '</div>'
-    + (SELECTED_FP_ROLE_ID ? fpGrid + '<button class="btn primary" style="margin-top:8px;width:100%;justify-content:center" onclick="saveModeration()">Save Role Fake Permissions</button>' : '<p class="sub">Select a role above.</p>')
+    + (SELECTED_FP_ROLE_ID ? fpGrid + (DATA.auth?.isStrictOwner ? '<button class="btn primary" style="margin-top:8px;width:100%;justify-content:center" onclick="saveModeration()">Save Role Fake Permissions</button>' : '') : '<p class="sub">Select a role above.</p>')
     + '</div></div></div>';
 }
 
@@ -478,7 +486,7 @@ function renderSecurity() {
   const ar = DATA.security.antiraid;
   const fl = DATA.security.filter;
   return '<div class="split"><div>'
-    + '<div class="card"><h3>Anti-Nuke &amp; Automatic Server Rollback</h3>'
+    + '<div class="card"><h3>Anti-Nuke &amp; Automatic Server Rollback' + (!DATA.auth?.isStrictOwner ? ' (Owner Only)' : '') + '</h3>'
     + '<div class="toggle-row"><div><span>Anti-Nuke Protection Enabled</span><small>Stops compromised admins &amp; rogue bots</small></div><input id="an_on" type="checkbox"' + (an.enabled?' checked':'') + '></div>'
     + '<div class="toggle-row"><div><span>Auto-Revert Nuke Changes</span><small>Recreates deleted roles/channels &amp; unbans victims</small></div><input id="an_rev" type="checkbox"' + (an.revert?' checked':'') + '></div>'
     + '<div class="toggle-row"><span>DM Server Owner on Trigger</span><input id="an_dm" type="checkbox"' + (an.dmOwner?' checked':'') + '></div>'
@@ -1220,6 +1228,19 @@ function initShell() {
   if (DATA.guild.icon) iw.innerHTML = '<img src="' + h(DATA.guild.icon) + '">';
   else iw.innerHTML = '<div class="g-fallback">' + h(DATA.guild.name.slice(0,2).toUpperCase()) + '</div>';
   document.getElementById('guildTitle').textContent = DATA.guild.name;
+  const auth = DATA.auth || {};
+  const badge = document.getElementById('authBadge');
+  if (badge) {
+    badge.textContent = auth.userTag
+      ? '@' + auth.userTag + (auth.mode === 'oauth' ? ' · Discord Verified' : ' · Personal Link')
+      : 'Authenticated';
+  }
+  if (auth.mode === 'oauth') {
+    const sl = document.getElementById('serversLink');
+    const ll = document.getElementById('logoutLink');
+    if (sl) sl.style.display = 'inline-flex';
+    if (ll) ll.style.display = 'inline-flex';
+  }
 }
 
 function render() {

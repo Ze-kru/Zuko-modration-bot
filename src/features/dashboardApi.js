@@ -126,8 +126,9 @@ function parseCsvStrings(raw) {
   return [...new Set(String(raw || '').split(/[,\n]+/).map(x => x.trim()).filter(Boolean))];
 }
 
-async function handleDashboardApiPost(client, guild, pathname, body) {
+async function handleDashboardApiPost(client, guild, pathname, body, actorInfo = {}) {
   const gid = guild.id;
+  const isStrictOwner = Boolean(actorInfo.isStrictOwner);
 
   if (pathname === '/api/bot/appearance') {
     if (body.action === 'sync_emojis') {
@@ -209,7 +210,7 @@ async function handleDashboardApiPost(client, guild, pathname, body) {
         .sort((a, b) => a.count - b.count);
       DB.setConfigField(gid, 'mod_warn_thresholds', cleaned);
     }
-    if (d.fake_permissions && typeof d.fake_permissions === 'object') {
+    if (d.fake_permissions && typeof d.fake_permissions === 'object' && isStrictOwner) {
       const cleanFp = {};
       for (const [rid, arr] of Object.entries(d.fake_permissions)) {
         if (Array.isArray(arr) && arr.length) cleanFp[rid] = [...new Set(arr.filter(k => k in FAKE_PERM_DEFS))];
@@ -241,16 +242,18 @@ async function handleDashboardApiPost(client, guild, pathname, body) {
     }
 
     const d = body.data || {};
-    const an = d.antinuke || {};
-    DB.setConfigField(gid, 'antinuke_enabled', Boolean(an.enabled));
-    DB.setConfigField(gid, 'antinuke_revert', an.revert !== false);
-    DB.setConfigField(gid, 'antinuke_threshold', Math.max(2, Math.min(20, Number(an.threshold) || 3)));
-    DB.setConfigField(gid, 'antinuke_window_ms', Math.max(5_000, Math.min(120_000, (Number(an.windowSec) || 15) * 1000)));
-    DB.setConfigField(gid, 'antinuke_punishment', ['strip', 'ban', 'kick', 'jail'].includes(an.punishment) ? an.punishment : 'strip');
-    DB.setConfigField(gid, 'antinuke_dm_owner', an.dmOwner !== false);
-    DB.setConfigField(gid, 'antinuke_log_channel_id', an.logChannelId || undefined);
-    DB.setConfigField(gid, 'antinuke_whitelist_ids', parseIdList(an.whitelistIds));
-    DB.setConfigField(gid, 'antinuke_whitelist_roles', Array.isArray(an.whitelistRoles) ? an.whitelistRoles : []);
+    if (isStrictOwner) {
+      const an = d.antinuke || {};
+      DB.setConfigField(gid, 'antinuke_enabled', Boolean(an.enabled));
+      DB.setConfigField(gid, 'antinuke_revert', an.revert !== false);
+      DB.setConfigField(gid, 'antinuke_threshold', Math.max(2, Math.min(20, Number(an.threshold) || 3)));
+      DB.setConfigField(gid, 'antinuke_window_ms', Math.max(5_000, Math.min(120_000, (Number(an.windowSec) || 15) * 1000)));
+      DB.setConfigField(gid, 'antinuke_punishment', ['strip', 'ban', 'kick', 'jail'].includes(an.punishment) ? an.punishment : 'strip');
+      DB.setConfigField(gid, 'antinuke_dm_owner', an.dmOwner !== false);
+      DB.setConfigField(gid, 'antinuke_log_channel_id', an.logChannelId || undefined);
+      DB.setConfigField(gid, 'antinuke_whitelist_ids', parseIdList(an.whitelistIds));
+      DB.setConfigField(gid, 'antinuke_whitelist_roles', Array.isArray(an.whitelistRoles) ? an.whitelistRoles : []);
+    }
 
     const ar = d.antiraid || {};
     DB.setConfigField(gid, 'antiraid_enabled', Boolean(ar.enabled));

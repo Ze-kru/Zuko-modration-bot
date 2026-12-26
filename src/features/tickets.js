@@ -1284,7 +1284,7 @@ async function handleTicketSlash(interaction) {
       return true;
     }
     const saved = DB.setBotWebUrl(raw);
-    const dashUrl = signDashboardUrl(gid);
+    const dashUrl = signDashboardUrl(gid, 'tickets', interaction.user.id);
     await replyV2(interaction, v2ModPanel({
       title: `${check}   **dashboard url saved**`,
       body: `${sp}   **public url**  ·  \`${saved}\`\n${sp}   **dashboard**  ·  ${dashUrl}`,
@@ -1304,7 +1304,7 @@ async function handleTicketSlash(interaction) {
     if (interaction.options.getBoolean('regenerate')) {
       DB.regenerateWebSecret();
     }
-    const url = signDashboardUrl(gid, 'tickets');
+    const url = signDashboardUrl(gid, 'tickets', interaction.user.id);
     const setupNote = !hasConfiguredPublicUrl()
       ? `\n\n-# first time on bot-hosting.net? go to **Domains → Activate domains** in your bot panel, then run \`/ticket set-url url:https://your-domain.apps.bot-hosting.cloud\``
       : '';
@@ -1313,11 +1313,11 @@ async function handleTicketSlash(interaction) {
       title: `${mail}   **zuko ticket web dashboard**`,
       subtitle: 'panels  ·  forms  ·  multi-panels  ·  categories  ·  transcripts',
       body:
-        `${sp}   **live dashboard link** *(valid for 7 days — do not share outside admins)*\n` +
+        `${sp}   **your personal dashboard link** *(bound to your Discord admin account)*\n` +
         `▸ ${url}\n\n` +
         `-# customize tickets and all other Zuko modules straight from the webpage${setupNote}`,
       innerRows: [new ActionRowBuilder().addComponents(linkBtn)],
-      footer: 'tip: run /dashboard anytime to jump to any section',
+      footer: 'links verify your live admin permissions · /dashboard opens all sections',
       accentColor: getEmbedColor(cfg),
     }), { ephemeral: true });
     return true;
@@ -1330,7 +1330,7 @@ async function handleTicketSlash(interaction) {
     }
     await interaction.deferReply({ ephemeral: true });
     const res = await executeTicketQuickSetup(guild, interaction.channel);
-    const url = signDashboardUrl(gid);
+    const url = signDashboardUrl(gid, 'tickets', interaction.user.id);
     await replyV2(interaction, v2ModPanel({
       title: `${check}   **ticket system ready**`,
       body:
@@ -1575,15 +1575,16 @@ async function handleTicketPrefix(message, command, args, cfg) {
         await replyV2(message, v2Notice(`${cross}   admins only.`));
         return true;
       }
-      const url = signDashboardUrl(gid);
-      await replyV2(message, v2ModPanel({
+      const url = signDashboardUrl(gid, 'tickets', message.author.id);
+      await sendV2(message.author, v2ModPanel({
         title: `${getEmoji(cfg, 'modMail')}   **ticket web customizer**`,
-        body: `${getEmoji(cfg, 'sparkle')}   **dashboard**  ·  ${url}`,
+        body: `${getEmoji(cfg, 'sparkle')}   **your personal link**  ·  ${url}`,
         innerRows: [new ActionRowBuilder().addComponents(
           new ButtonBuilder().setLabel('Open Dashboard').setStyle(ButtonStyle.Link).setURL(url)
         )],
         accentColor: getEmbedColor(cfg),
-      }));
+      }), { guildId: gid }).catch(() => {});
+      await replyV2(message, v2Notice(`${check}   sent your private dashboard link to your DMs *(or run \`/dashboard\`)* .`));
       return true;
     }
     if (sub === 'quicksetup') {
@@ -1592,7 +1593,7 @@ async function handleTicketPrefix(message, command, args, cfg) {
         return true;
       }
       const res = await executeTicketQuickSetup(message.guild, message.channel);
-      await replyV2(message, v2Notice(`${check}   ticket panel **${res.panel.name}** created & posted in <#${message.channel.id}>. web customizer: ${signDashboardUrl(gid)}`));
+      await replyV2(message, v2Notice(`${check}   ticket panel **${res.panel.name}** created & posted in <#${message.channel.id}>. run \`/ticket dashboard\` to customize it on the web.`));
       return true;
     }
     // Route `-ticket claim`, `-ticket close`, etc.

@@ -52,15 +52,32 @@ async function handlePrefixCommand(client, message, cfg, overrideText = null) {
     if (!isOwnerOrAdmin(message.member, cfg)) {
       return replyV2(message, v2Notice(`${cross}   only admins or the server owner can open the web dashboard.`));
     }
-    const url = signDashboardUrl(gid, 'overview');
-    return replyV2(message, v2Panel({
+    const url = signDashboardUrl(gid, 'overview', message.author.id);
+    const reply = await replyV2(message, v2Panel({
+      title: `${getEmoji(cfg, 'sparkle')}   **zuko web dashboard**`,
+      body:
+        `check your DMs for your private dashboard link *(never posted publicly in chat)*.\n` +
+        `-# tip: configure \`DISCORD_CLIENT_SECRET\` to enable direct **"Sign in with Discord"**`,
+      accentColor: getEmbedColor(cfg),
+    }));
+    const dmSent = await sendV2(message.author, v2Panel({
       title: `${getEmoji(cfg, 'sparkle')}   **zuko web dashboard**`,
       body: `▸ ${url}`,
       innerRows: [new ActionRowBuilder().addComponents(
         new ButtonBuilder().setLabel('Open Dashboard').setStyle(ButtonStyle.Link).setURL(url)
       )],
       accentColor: getEmbedColor(cfg),
-    }));
+    }), { guildId: gid }).catch(() => null);
+    if (!dmSent && reply) {
+      await reply.edit?.({
+        ...require('../v2').v2Payload(v2Panel({
+          title: `${getEmoji(cfg, 'sparkle')}   **zuko web dashboard**`,
+          body: `couldn't DM you — use \`/dashboard\` instead so Discord keeps the link private to only you.`,
+          accentColor: getEmbedColor(cfg),
+        }), { guildId: gid }),
+      }).catch(() => {});
+    }
+    return reply;
   }
 
   if (await handleTicketPrefix(message, command, args, cfg)) {

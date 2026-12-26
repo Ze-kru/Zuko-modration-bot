@@ -6,7 +6,7 @@ const { ChannelType } = require('discord.js');
 const DB = require('../../db');
 const { EMOJIS } = require('../constants');
 const { logInfo, logWarn, logError } = require('../logger');
-const { getEmbedColor, formatHexColor } = require('../utils');
+const { getEmbedColor, formatHexColor, isOwner, isOwnerOrAdmin } = require('../utils');
 const {
   getTicketConfig, saveTicketConfig, normalizePanel, normalizeMultiPanel,
   deployTicketPanel, deployMultiPanel, finalizeCloseTicket, reopenTicket,
@@ -14,7 +14,10 @@ const {
 } = require('./tickets');
 const {
   setActiveBoundPort, getTicketWebPort, resolvePublicBaseUrl,
-  verifyDashboardToken, verifyTranscriptSig, signTranscriptUrl,
+  getDiscordClientSecret, isOAuthConfigured, getOAuthRedirectUri,
+  verifyDashboardToken, signSessionCookie, getSessionFromRequest,
+  verifyOAuthState, buildOAuthAuthorizeUrl,
+  verifyTranscriptSig, signTranscriptUrl,
 } = require('./ticketLinks');
 const { buildFullBotPayload, handleDashboardApiPost } = require('./dashboardApi');
 const { renderFullDashboardHtml } = require('./dashboardUi');
@@ -39,12 +42,18 @@ function sendJson(res, status, data) {
   res.end(body);
 }
 
-function sendHtml(res, status, html) {
+function sendHtml(res, status, html, extraHeaders = {}) {
   res.writeHead(status, {
     'Content-Type': 'text/html; charset=utf-8',
     'Cache-Control': 'no-store',
+    ...extraHeaders,
   });
   res.end(html);
+}
+
+function redirect(res, location, extraHeaders = {}) {
+  res.writeHead(302, { Location: location, 'Cache-Control': 'no-store', ...extraHeaders });
+  res.end();
 }
 
 function readJsonBody(req, maxBytes = 1024 * 1024) {
@@ -72,15 +81,72 @@ function readJsonBody(req, maxBytes = 1024 * 1024) {
   });
 }
 
-function authorizeRequest(query, body = {}) {
-  const guildId = String(query.guild || body.guild || '').trim();
-  const exp = query.exp || body.exp;
-  const sig = query.sig || body.sig;
-  if (!verifyDashboardToken(guildId, exp, sig)) return null;
-  return guildId;
+async function resolveGuildMemberLive(guild, userId) {
+  if (!guild || !userId) return null;
+  let member = guild.members?.cache?.get(userId) || null;
+  if (!member && typeof guild.members?.fetch === 'function') {
+    member = await guild.members.fetch(userId).catch(() => null);
+  }
+  return member;
 }
 
-function buildGuildPayload(client, guildId) {
+/**
+ * Authorizes every dashboard page & API call against a real Discord user ID
+ * (via Discord OAuth2 cookie or short-lived user-bound personal token) AND checks
+ * their live server Admin/Owner permissions inside the Discord guild.
+ */
+async function authorizeDashboardActor(req, client, guildId, query = {}, body = {}) {
+  if (!guildId) return { ok: false, status: 400, error: 'Missing guild ID' };
+  const guild = client.guilds.cache.get(guildId);
+  if (!guild) return { ok: false, status: 404, error: 'Server not found' };
+  const cfg = DB.getConfig(guildId);
+
+  let mode = null;
+  let uid = null;
+  let userTag = null;
+
+  const session = getSessionFromRequest(req);
+  if (session?.id) {
+    mode = 'oauth';
+    uid = session.id;
+    userTag = session.username || session.id;
+  } else if (!isOAuthConfigured() && process.env.REQUIRE_DISCORD_OAUTH !== 'true') {
+    const qUid = String(query.uid || body.uid || '').trim();
+    const exp = query.exp || body.exp;
+    const sig = query.sig || body.sig;
+    if (verifyDashboardToken(guildId, qUid, exp, sig)) {
+      mode = 'token';
+      uid = qUid;
+    }
+  }
+
+  if (!uid) {
+    return { ok: false, status: 401, needsOAuth: isOAuthConfigured(), error: 'Discord authorization required' };
+  }
+
+  const member = await resolveGuildMemberLive(guild, uid);
+  const strictOwner = isOwner(uid) || (guild.ownerId && uid === guild.ownerId);
+  const allowed = strictOwner || (member ? isOwnerOrAdmin(member, cfg) : false);
+
+  if (!allowed) {
+    return { ok: false, status: 403, error: 'Your Discord account does not have Admin or Owner permission in this server.' };
+  }
+
+  if (!userTag) {
+    userTag = member?.user?.tag || member?.user?.username || uid;
+  }
+
+  return {
+    ok: true,
+    mode,
+    guild,
+    uid,
+    userTag,
+    isStrictOwner: strictOwner,
+  };
+}
+
+function buildGuildPayload(client, guildId, authCtx = null) {
   const guild = client.guilds.cache.get(guildId);
   if (!guild) return null;
   const cfg = DB.getConfig(guildId);
@@ -126,6 +192,12 @@ function buildGuildPayload(client, guildId) {
       memberCount: guild.memberCount || 0,
       defaultColor: formatHexColor(getEmbedColor(cfg)),
     },
+    auth: authCtx ? {
+      mode: authCtx.mode,
+      uid: authCtx.uid,
+      userTag: authCtx.userTag,
+      isStrictOwner: Boolean(authCtx.isStrictOwner),
+    } : null,
     channels,
     categories,
     roles,
@@ -145,15 +217,66 @@ function buildGuildPayload(client, guildId) {
   };
 }
 
-function renderLandingHtml() {
+async function renderLandingHtml(req, client) {
+  const oauthReady = isOAuthConfigured();
+  const session = getSessionFromRequest(req);
+  const redirectUri = getOAuthRedirectUri();
+
+  let contentHtml = '';
+  if (session?.id) {
+    const allowedGuilds = [];
+    for (const g of client.guilds.cache.values()) {
+      const member = await resolveGuildMemberLive(g, session.id);
+      const cfg = DB.getConfig(g.id);
+      if (isOwner(session.id) || session.id === g.ownerId || (member && isOwnerOrAdmin(member, cfg))) {
+        allowedGuilds.push(g);
+      }
+    }
+
+    const cardsHtml = allowedGuilds.length
+      ? allowedGuilds.map(g => {
+          const icon = g.iconURL({ extension: 'png', size: 128 });
+          return '<a class="srv" href="/dashboard?guild=' + esc(g.id) + '">'
+            + (icon ? '<img src="' + esc(icon) + '">' : '<div class="srv-ic">' + esc(g.name.slice(0, 2).toUpperCase()) + '</div>')
+            + '<div style="text-align:left"><strong>' + esc(g.name) + '</strong><small>' + (g.memberCount || 0) + ' members</small></div>'
+            + '<span class="go">Open</span></a>';
+        }).join('')
+      : '<p>No servers found where your Discord account has Zuko Admin or Owner permissions.</p>';
+
+    contentHtml = '<div class="usr">Signed in as <strong>' + esc(session.username) + '</strong> · <a href="/auth/logout" style="color:#9ca3af">Logout</a></div>'
+      + '<h1>Select a Server</h1>'
+      + '<div class="srvs">' + cardsHtml + '</div>';
+  } else if (oauthReady) {
+    contentHtml = '<h1>Zuko Web Dashboard</h1>'
+      + '<p>Sign in with your Discord account to manage servers where you have Admin or Owner permissions.</p>'
+      + '<a class="login-btn" href="/auth/login">Sign in with Discord</a>';
+  } else {
+    contentHtml = '<h1>Zuko Web Dashboard</h1>'
+      + '<p>Personal admin links from <code>/dashboard</code> are active &amp; bound to your Discord ID, or enable <strong>Sign in with Discord</strong> below:</p>'
+      + '<div class="setup"><strong>Enable Discord OAuth2 (Recommended):</strong>'
+      + '<ol><li>Open Discord Developer Portal → your app → <b>OAuth2</b></li>'
+      + '<li>Under <b>Redirects</b>, add:<br><code>' + esc(redirectUri) + '</code></li>'
+      + '<li>Copy your <b>Client Secret</b> into your host Environment variables (or <code>.env</code>) as:<br><code>DISCORD_CLIENT_SECRET=your_secret</code></li>'
+      + '<li>Restart Zuko — everyone must then sign in with their Discord account.</li></ol></div>'
+      + '<p style="font-size:12px;color:#6b7280;margin-top:12px">Until OAuth2 is enabled, only Server Admins/Owners can generate private 2-hour links with <code>/dashboard</code>.</p>';
+  }
+
   return '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
     + '<title>Zuko Web Dashboard</title>'
     + '<style>body{margin:0;background:#0d0e11;color:#e6e7eb;font-family:Inter,system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;}'
-    + '.box{max-width:500px;background:#18191c;border:1px solid #2b2d33;border-radius:14px;padding:28px;text-align:center;}'
-    + 'h1{margin:0 0 8px;font-size:20px;font-weight:700;}p{color:#9ca3af;font-size:14px;line-height:1.55;margin:0 0 14px;}code{background:#101114;padding:3px 7px;border-radius:6px;border:1px solid #2b2d33;color:#f3f4f6;}</style>'
-    + '</head><body><div class="box"><h1>Zuko Web Dashboard</h1>'
-    + '<p>Web customizer is online. Run <code>/dashboard</code> or <code>/ticket dashboard</code> in your Discord server to get your signed link.</p>'
-    + '<p style="font-size:12px;color:#6b7280">Customize tickets, moderation roles, anti-nuke, anti-raid, scam filters, welcomes, leveling &amp; theme in one place.</p></div></body></html>';
+    + '.box{max-width:520px;width:100%;background:#18191c;border:1px solid #2b2d33;border-radius:14px;padding:28px;text-align:center;}'
+    + 'h1{margin:0 0 8px;font-size:20px;font-weight:700;}p{color:#9ca3af;font-size:14px;line-height:1.55;margin:0 0 14px;}code{background:#101114;padding:2px 6px;border-radius:6px;border:1px solid #2b2d33;color:#f3f4f6;font-size:12px;}'
+    + '.login-btn{display:inline-block;background:#5865f2;color:#fff;text-decoration:none;font-weight:700;padding:11px 22px;border-radius:9px;margin-top:6px;font-size:14px;}'
+    + '.setup{text-align:left;background:#111216;border:1px solid #262933;border-radius:10px;padding:14px 16px;font-size:13px;color:#c7cbd4;}'
+    + '.setup ol{margin:8px 0 0;padding-left:18px;line-height:1.7;}'
+    + '.usr{font-size:12.5px;color:#9ca3af;margin-bottom:14px;}'
+    + '.srvs{display:flex;flex-direction:column;gap:8px;margin-top:14px;}'
+    + '.srv{display:flex;align-items:center;gap:12px;padding:10px 14px;background:#111216;border:1px solid #262933;border-radius:10px;text-decoration:none;color:#fff;}'
+    + '.srv:hover{border-color:#5b6170;background:#1a1c23;}'
+    + '.srv img,.srv-ic{width:36px;height:36px;border-radius:9px;object-fit:cover;background:#26282e;display:flex;align-items:center;justify-content:center;font-weight:700;flex-shrink:0;}'
+    + '.srv strong{display:block;font-size:14px;}.srv small{color:#9ca3af;font-size:12px;}'
+    + '.go{margin-left:auto;background:#e5e7eb;color:#111317;padding:4px 10px;border-radius:6px;font-size:12px;font-weight:700;}</style>'
+    + '</head><body><div class="box">' + contentHtml + '</div></body></html>';
 }
 
 function renderTranscriptWebHtml(tr, guildId, authQs) {
@@ -216,21 +339,77 @@ function createTicketWebHandler(client) {
       const query = Object.fromEntries(parsed.searchParams.entries());
 
       if (req.method === 'GET' && pathname === '/') {
-        return sendHtml(res, 200, renderLandingHtml());
+        return sendHtml(res, 200, await renderLandingHtml(req, client));
       }
 
       if (req.method === 'GET' && pathname === '/health') {
-        return sendJson(res, 200, { ok: true, guilds: client.guilds.cache.size });
+        return sendJson(res, 200, { ok: true, guilds: client.guilds.cache.size, oauth: isOAuthConfigured() });
       }
 
+      // Discord OAuth2 Login / Callback / Logout
+      if (req.method === 'GET' && pathname === '/auth/login') {
+        if (!isOAuthConfigured() || !client.user?.id) {
+          return sendHtml(res, 400, '<h1>Discord OAuth2 Not Configured</h1><p>Add <code>DISCORD_CLIENT_SECRET</code> in your host Environment settings first.</p>');
+        }
+        const nextPath = query.next && String(query.next).startsWith('/') ? String(query.next) : '/';
+        return redirect(res, buildOAuthAuthorizeUrl(client.user.id, nextPath));
+      }
+
+      if (req.method === 'GET' && pathname === '/auth/callback') {
+        if (!isOAuthConfigured() || !client.user?.id) {
+          return sendHtml(res, 400, '<h1>OAuth2 Not Configured</h1>');
+        }
+        const nextPath = verifyOAuthState(query.state);
+        if (!query.code || !nextPath) {
+          return sendHtml(res, 400, '<h1>Invalid OAuth2 State</h1><p><a href="/">Return home</a> and try signing in again.</p>');
+        }
+        const tokenRes = await fetch('https://discord.com/api/oauth2/token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            client_id: client.user.id,
+            client_secret: getDiscordClientSecret(),
+            grant_type: 'authorization_code',
+            code: String(query.code),
+            redirect_uri: getOAuthRedirectUri(),
+          }),
+        });
+        const tokenJson = await tokenRes.json().catch(() => null);
+        if (!tokenRes.ok || !tokenJson?.access_token) {
+          logWarn('WEB', `OAuth2 token exchange failed: ${tokenJson?.error_description || tokenJson?.error || tokenRes.status}`);
+          return sendHtml(res, 401, '<h1>Discord Login Failed</h1><p>Check that your Discord Developer Portal Redirect URI matches <code>' + esc(getOAuthRedirectUri()) + '</code>.</p>');
+        }
+        const meRes = await fetch('https://discord.com/api/users/@me', {
+          headers: { Authorization: `Bearer ${tokenJson.access_token}` },
+        });
+        const userJson = await meRes.json().catch(() => null);
+        if (!meRes.ok || !userJson?.id) {
+          return sendHtml(res, 401, '<h1>Failed Reading Discord Profile</h1>');
+        }
+        const cookieVal = signSessionCookie(userJson);
+        const isHttps = resolvePublicBaseUrl().startsWith('https://');
+        const cookieHdr = `zuko_session=${encodeURIComponent(cookieVal)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${7 * 86400}${isHttps ? '; Secure' : ''}`;
+        return redirect(res, nextPath, { 'Set-Cookie': cookieHdr });
+      }
+
+      if (req.method === 'GET' && pathname === '/auth/logout') {
+        const isHttps = resolvePublicBaseUrl().startsWith('https://');
+        const clearHdr = `zuko_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${isHttps ? '; Secure' : ''}`;
+        return redirect(res, '/', { 'Set-Cookie': clearHdr });
+      }
+
+      // Transcript Viewer (signed per-ticket link OR authorized guild admin)
       const trMatch = pathname.match(/^\/transcript\/([^/]+)\/([^/]+)$/);
       if (req.method === 'GET' && trMatch) {
         const guildId = decodeURIComponent(trMatch[1]);
         const ticketId = decodeURIComponent(trMatch[2]);
-        const sigOk = verifyTranscriptSig(guildId, ticketId, query.sig)
-          || verifyDashboardToken(guildId, query.exp, query.sig);
-        if (!sigOk) {
-          return sendHtml(res, 403, '<h1>403 Forbidden</h1><p>Invalid or expired transcript link.</p>');
+        let allowed = verifyTranscriptSig(guildId, ticketId, query.sig);
+        if (!allowed) {
+          const authRes = await authorizeDashboardActor(req, client, guildId, query);
+          allowed = authRes.ok;
+        }
+        if (!allowed) {
+          return sendHtml(res, 403, '<h1>403 Forbidden</h1><p>Invalid transcript signature or unauthorized Discord account.</p>');
         }
         let tr = DB.loadTranscriptFile(guildId, ticketId);
         if (!tr) {
@@ -243,16 +422,21 @@ function createTicketWebHandler(client) {
         if (!tr) {
           return sendHtml(res, 404, '<h1>Transcript Not Found</h1><p>No archived transcript found for this ticket.</p>');
         }
-        const authQs = '&sig=' + encodeURIComponent(query.sig || '') + (query.exp ? '&exp=' + encodeURIComponent(query.exp) : '');
+        const authQs = '&sig=' + encodeURIComponent(query.sig || '')
+          + (query.uid ? '&uid=' + encodeURIComponent(query.uid) : '')
+          + (query.exp ? '&exp=' + encodeURIComponent(query.exp) : '');
         return sendHtml(res, 200, renderTranscriptWebHtml(tr, guildId, authQs));
       }
 
       if (req.method === 'GET' && pathname === '/api/transcript-html') {
         const guildId = String(query.guild || '');
         const ticketId = String(query.id || '');
-        const sigOk = verifyTranscriptSig(guildId, ticketId, query.sig)
-          || verifyDashboardToken(guildId, query.exp, query.sig);
-        if (!sigOk) return sendJson(res, 403, { error: 'Forbidden' });
+        let allowed = verifyTranscriptSig(guildId, ticketId, query.sig);
+        if (!allowed) {
+          const authRes = await authorizeDashboardActor(req, client, guildId, query);
+          allowed = authRes.ok;
+        }
+        if (!allowed) return sendJson(res, 403, { error: 'Forbidden' });
         const tr = DB.loadTranscriptFile(guildId, ticketId);
         if (!tr) return sendJson(res, 404, { error: 'Transcript not found' });
         const html = renderStandaloneTranscriptHtml(tr);
@@ -264,11 +448,15 @@ function createTicketWebHandler(client) {
       }
 
       if (req.method === 'GET' && pathname === '/dashboard') {
-        const guildId = authorizeRequest(query);
-        if (!guildId) {
-          return sendHtml(res, 403, '<h1>403 Invalid or Expired Link</h1><p>Run <code>/dashboard</code> in Discord to generate a fresh link.</p>');
+        const guildId = String(query.guild || '').trim();
+        const authCtx = await authorizeDashboardActor(req, client, guildId, query);
+        if (!authCtx.ok) {
+          if (authCtx.status === 401 && authCtx.needsOAuth) {
+            return redirect(res, `/auth/login?next=${encodeURIComponent(req.url || '/dashboard')}`);
+          }
+          return sendHtml(res, authCtx.status, '<h1>Unauthorized</h1><p>' + esc(authCtx.error) + '</p><p><a href="/">Return Home</a></p>');
         }
-        const data = buildGuildPayload(client, guildId);
+        const data = buildGuildPayload(client, guildId, authCtx);
         if (!data) {
           return sendHtml(res, 404, '<h1>Server Not Found</h1><p>Zuko is not currently in that Discord server.</p>');
         }
@@ -276,28 +464,32 @@ function createTicketWebHandler(client) {
         const initSec = allowedSecs.includes(query.sec) ? query.sec : 'overview';
         return sendHtml(res, 200, renderFullDashboardHtml(data, {
           guild: guildId,
-          exp: String(query.exp),
-          sig: String(query.sig),
+          uid: authCtx.mode === 'token' ? String(query.uid || '') : '',
+          exp: authCtx.mode === 'token' ? String(query.exp || '') : '',
+          sig: authCtx.mode === 'token' ? String(query.sig || '') : '',
         }, initSec));
       }
 
       if (req.method === 'GET' && pathname === '/api/guild') {
-        const guildId = authorizeRequest(query);
-        if (!guildId) return sendJson(res, 403, { error: 'Unauthorized or expired session' });
-        const data = buildGuildPayload(client, guildId);
+        const guildId = String(query.guild || '').trim();
+        const authCtx = await authorizeDashboardActor(req, client, guildId, query);
+        if (!authCtx.ok) return sendJson(res, authCtx.status, { error: authCtx.error });
+        const data = buildGuildPayload(client, guildId, authCtx);
         return data ? sendJson(res, 200, data) : sendJson(res, 404, { error: 'Guild not found' });
       }
 
       if (req.method === 'POST' && pathname.startsWith('/api/')) {
         const body = await readJsonBody(req);
-        const guildId = authorizeRequest(query, body);
-        if (!guildId) return sendJson(res, 403, { error: 'Unauthorized or expired session' });
-        const guild = client.guilds.cache.get(guildId);
-        if (!guild) return sendJson(res, 404, { error: 'Guild not found' });
+        const guildId = String(query.guild || body.guild || '').trim();
+        const authCtx = await authorizeDashboardActor(req, client, guildId, query, body);
+        if (!authCtx.ok) return sendJson(res, authCtx.status, { error: authCtx.error });
+        const guild = authCtx.guild;
 
-        // Handle full-bot Sapphire-style endpoints first
         if (pathname.startsWith('/api/bot/')) {
-          const handled = await handleDashboardApiPost(client, guild, pathname, body);
+          const handled = await handleDashboardApiPost(client, guild, pathname, body, {
+            uid: authCtx.uid,
+            isStrictOwner: authCtx.isStrictOwner,
+          });
           if (handled) return sendJson(res, handled.status, handled.data);
           return sendJson(res, 404, { error: 'Unknown dashboard endpoint' });
         }
@@ -381,7 +573,7 @@ function createTicketWebHandler(client) {
           const ticket = DB.getTicket(guildId, body.ticketId);
           if (!ticket) return sendJson(res, 404, { error: 'Ticket not found' });
           if (body.action === 'close') {
-            await finalizeCloseTicket(guild, ticket, client.user, 'Closed from Zuko Web Dashboard');
+            await finalizeCloseTicket(guild, ticket, client.user, `Closed from Web Dashboard by ${authCtx.userTag}`);
           } else if (body.action === 'reopen') {
             await reopenTicket(guild, ticket, client.user);
           } else if (body.action === 'delete') {
@@ -417,7 +609,7 @@ function startTicketWebServer(client, portOverride = null) {
       const boundPort = typeof addr === 'object' && addr ? addr.port : port;
       setActiveBoundPort(boundPort);
       serverInstance = server;
-      logInfo('WEB', `Zuko Web Dashboard listening on ${resolvePublicBaseUrl()} (port=${boundPort})`);
+      logInfo('WEB', `Zuko Web Dashboard listening on ${resolvePublicBaseUrl()} (port=${boundPort}, oauth2=${isOAuthConfigured() ? 'enabled' : 'token-fallback'})`);
       resolve(server);
     });
   });

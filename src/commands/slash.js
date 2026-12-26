@@ -1353,16 +1353,16 @@ async function handleSlashInteraction(client, interaction) {
       DB.regenerateWebSecret();
     }
     const sec = interaction.options.getString('section') || 'overview';
-    const url = signDashboardUrl(gid, sec);
+    const url = signDashboardUrl(gid, sec, interaction.user.id);
     const linkBtn = new ButtonBuilder().setLabel('Open Zuko Web Dashboard').setStyle(ButtonStyle.Link).setURL(url);
     return replyV2(interaction, v2ModPanel({
       title: `${getEmoji(cfg, 'sparkle')}   **zuko all-in-one web dashboard**`,
       subtitle: 'tickets · moderation · anti-nuke · anti-raid · filters · welcome · leveling · theme',
       body:
-        `${getEmoji(cfg, 'key')}   **live dashboard link** *(valid for 7 days — do not share outside admins)*\n` +
+        `${getEmoji(cfg, 'key')}   **your personal dashboard link** *(bound to your Discord admin account)*\n` +
         `▸ ${url}`,
       innerRows: [new ActionRowBuilder().addComponents(linkBtn)],
-      footer: 'run /dashboard regenerate:True anytime to revoke old links',
+      footer: 'links verify your live Discord admin status · do not share',
       accentColor: getEmbedColor(cfg),
     }), { ephemeral: true });
   }
