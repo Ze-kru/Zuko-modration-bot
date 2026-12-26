@@ -108,8 +108,15 @@ function renderFullDashboardHtml(initialData, authParams, initialSection = 'over
   .dc-sub { font-size: 12px; color: #b5bac1; margin-bottom: 10px; }
   .dc-body { font-size: 13.5px; color: #dbdee1; line-height: 1.45; white-space: pre-wrap; margin-bottom: 10px; }
   .dc-footer { font-size: 11.5px; color: #949ba4; margin-top: 8px; margin-bottom: 8px; }
+  .dc-sep { border-top: 1px solid #3f4147; margin: 9px 0; }
+  .dc-em { width: 17px; height: 17px; vertical-align: -3px; object-fit: contain; display: inline-block; }
   .dc-btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 5px; font-size: 13px; font-weight: 600; color: #fff; background: #4e5058; border: none; }
+  .dc-btn .dc-em { width: 16px; height: 16px; vertical-align: 0; flex-shrink: 0; }
   .dc-btn.Primary { background: #5865f2; } .dc-btn.Success { background: #248046; } .dc-btn.Danger { background: #da373c; }
+  .dc-img { max-width: 100%; border-radius: 6px; margin-top: 8px; display: none; max-height: 210px; object-fit: cover; }
+  .dc-code { background: #1e1f22; padding: 1px 5px; border-radius: 4px; font-family: ui-monospace, monospace; font-size: 12px; }
+  .dc-mention { background: rgba(88,101,242,.28); color: #c9cdfb; padding: 0 4px; border-radius: 3px; font-weight: 500; }
+  .dc-quote { border-left: 3px solid #4e5058; padding-left: 8px; color: #b5bac1; margin: 2px 0; display: block; }
   .toast { position: fixed; right: 20px; bottom: 20px; background: #1f2229; border: 1px solid #4b5060; color: #fff; padding: 11px 16px; border-radius: 10px; font-size: 13px; font-weight: 600; display: none; z-index: 90; box-shadow: 0 10px 30px rgba(0,0,0,.45); }
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
   th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
@@ -917,7 +924,7 @@ function renderTicketPanels() {
   const qHtml = (p.form_questions || []).map((q, idx) => '<div class="q-box" data-qidx="' + idx + '">'
     + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><strong>Question #' + (idx+1) + '</strong>'
     + '<button class="btn danger" style="padding:4px 9px;font-size:11px" onclick="removeFormQuestion(' + idx + ')">Remove</button></div>'
-    + '<div class="row2"><div class="field"><label>Label (max 45 chars)</label><input type="text" class="qf-label" value="' + h(q.label) + '"></div>'
+    + '<div class="row2"><div class="field"><label>Label (max 45 chars)</label><input type="text" class="qf-label" value="' + h(q.label) + '" oninput="updatePanelPreview()"></div>'
     + '<div class="field"><label>Placeholder</label><input type="text" class="qf-ph" value="' + h(q.placeholder) + '"></div></div>'
     + '<div class="row2"><div class="field"><label>Input Size</label><select class="qf-style"><option value="short"' + (q.style==='short'?' selected':'') + '>Short</option><option value="paragraph"' + (q.style==='paragraph'?' selected':'') + '>Paragraph</option></select></div>'
     + '<div class="field"><label>Required?</label><select class="qf-req"><option value="true"' + (q.required!==false?' selected':'') + '>Required</option><option value="false"' + (q.required===false?' selected':'') + '>Optional</option></select></div></div>'
@@ -946,11 +953,11 @@ function renderTicketPanels() {
     + '<div class="field"><label>Card Subtitle</label><input id="pf_psub" type="text" value="' + h(p.panel_subtitle) + '" oninput="updatePanelPreview()"></div>'
     + '<div class="field"><label>Card Body</label><textarea id="pf_pbody" oninput="updatePanelPreview()">' + h(p.panel_body) + '</textarea></div>'
     + '<div class="row2"><div class="field"><label>Card Footer</label><input id="pf_pfoot" type="text" value="' + h(p.panel_footer) + '" oninput="updatePanelPreview()"></div>'
-    + '<div class="field"><label>Panel Banner Image URL</label><input id="pf_pimg" type="url" value="' + h(p.panel_image_url) + '"></div></div>'
+    + '<div class="field"><label>Panel Banner Image URL</label><input id="pf_pimg" type="url" value="' + h(p.panel_image_url) + '" oninput="updatePanelPreview()"></div></div>'
     + '<h3>Ticket Welcome Card</h3>'
-    + '<div class="field"><label>Welcome Title</label><input id="pf_wtitle" type="text" value="' + h(p.welcome_title) + '"></div>'
-    + '<div class="field"><label>Welcome Message</label><textarea id="pf_wbody">' + h(p.welcome_body) + '</textarea></div>'
-    + '<div class="field"><label>Welcome Image URL</label><input id="pf_wimg" type="url" value="' + h(p.welcome_image_url) + '"></div>'
+    + '<div class="field"><label>Welcome Title</label><input id="pf_wtitle" type="text" value="' + h(p.welcome_title) + '" oninput="updatePanelPreview()"><div class="vars-help"><span>{padded_count}</span><span>{panel}</span><span>{user}</span></div></div>'
+    + '<div class="field"><label>Welcome Message</label><textarea id="pf_wbody" oninput="updatePanelPreview()">' + h(p.welcome_body) + '</textarea><div class="vars-help"><span>{user}</span><span>{tag}</span><span>{panel}</span><span>{server}</span></div></div>'
+    + '<div class="field"><label>Welcome Image URL</label><input id="pf_wimg" type="url" value="' + h(p.welcome_image_url) + '" oninput="updatePanelPreview()"></div>'
     + '<h3>Roles</h3>'
     + '<div class="field"><label>Support Team Roles</label>' + rolePills(p.support_role_ids, 'pills_support') + '</div>'
     + '<div class="field"><label>Ping Roles When Opened</label>' + rolePills(p.ping_role_ids, 'pills_ping') + '</div>'
@@ -963,29 +970,139 @@ function renderTicketPanels() {
     + '<button class="btn primary" onclick="saveCurrentPanel()">Save Panel Changes</button></div></div>'
     + '<div style="position:sticky;top:84px"><div class="card"><h3>Live Discord Panel Preview</h3>'
     + '<div class="dc-wrap"><div class="dc-bot"><span>Zuko</span><span class="dc-app">APP</span></div>'
-    + '<div class="dc-v2" id="dcPreviewBox"><div class="dc-title" id="pvTitle"></div><div class="dc-sub" id="pvSub"></div><div class="dc-body" id="pvBody"></div><div class="dc-footer" id="pvFoot"></div><button class="dc-btn" id="pvBtn"></button></div></div></div>'
+    + '<div class="dc-v2" id="dcPreviewBox"><div class="dc-title" id="pvTitle"></div><div class="dc-sub" id="pvSub"></div><div class="dc-body" id="pvBody"></div><img class="dc-img" id="pvImg" alt="Panel banner"><div class="dc-footer" id="pvFoot"></div><button class="dc-btn" id="pvBtn"></button></div></div></div>'
+    + '<div class="card"><h3>Live Ticket Welcome Card Preview</h3>'
+    + '<div class="dc-wrap"><div class="dc-bot"><span>Zuko</span><span class="dc-app">APP</span></div>'
+    + '<div class="dc-v2" id="dcWelcomePreviewBox">'
+    + '<div class="dc-title" id="wvTitle"></div>'
+    + '<div class="dc-body" id="wvBody" style="margin-top:8px"></div>'
+    + '<div class="dc-sep"></div>'
+    + '<div class="dc-body" id="wvMeta" style="margin:0"></div>'
+    + '<div id="wvQaWrap" style="display:none"><div class="dc-sep"></div><div class="dc-body" id="wvQa" style="margin:0"></div></div>'
+    + '<img class="dc-img" id="wvImg" alt="Welcome banner">'
+    + '<div class="dc-footer" id="wvFoot"></div>'
+    + '<div id="wvBtns" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px"></div>'
+    + '</div></div></div>'
     + '<div class="card"><h3>Deploy Live to Discord</h3><div class="field"><label>Target Channel</label>' + chSelect('deploy_ch', p.posted_channel_id, 'Pick a channel...') + '</div>'
     + '<button class="btn primary" style="width:100%;justify-content:center" onclick="deployCurrentPanel()">Post / Update Live Panel</button></div></div></div>';
 }
 
+function resolveSlotEmoji(slot) {
+  return (DATA.appearance?.emojis?.[slot] || DATA.appearance?.portal_defaults?.[slot] || '').trim();
+}
+function renderEmojiHtml(raw) {
+  let val = String(raw || '').trim();
+  if (!val) return '';
+  if (/^[a-zA-Z0-9_]+$/.test(val)) {
+    val = resolveSlotEmoji(val);
+    if (!val) return '';
+  }
+  const m = val.match(/^<(a?):([a-zA-Z0-9_~-]+):(\\d{15,22})>$/);
+  if (m) {
+    const ext = m[1] === 'a' ? 'gif' : 'webp';
+    const src = 'https://cdn.discordapp.com/emojis/' + m[3] + '.' + ext + '?size=44&quality=lossless';
+    return '<img class="dc-em" src="' + src + '" alt=":' + h(m[2]) + ':" onerror="this.remove()">';
+  }
+  return h(val);
+}
+function renderDiscordRich(raw) {
+  let s = h(raw || '');
+  s = s.replace(/&lt;(a?):([a-zA-Z0-9_~-]+):(\\d{15,22})&gt;/g, (_, a, n, id) => {
+    const ext = a === 'a' ? 'gif' : 'webp';
+    return '<img class="dc-em" src="https://cdn.discordapp.com/emojis/' + id + '.' + ext + '?size=44&quality=lossless" alt=":' + n + ':" onerror="this.remove()">';
+  });
+  s = s.replace(/\\x60([^\\x60\\n]+)\\x60/g, '<code class="dc-code">$1</code>');
+  s = s.replace(/\\*\\*([^*\\n]+)\\*\\*/g, '<strong>$1</strong>');
+  s = s.replace(/\\*([^*\\n]+)\\*/g, '<em>$1</em>');
+  return s;
+}
+function formatPreviewVars(raw, panelName) {
+  const uname = (DATA.auth?.userTag || 'user').split('#')[0];
+  return renderDiscordRich(raw)
+    .replace(/\\{user\\}/gi, '<span class="dc-mention">@' + h(uname) + '</span>')
+    .replace(/\\{username\\}/gi, h(uname.toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'user'))
+    .replace(/\\{tag\\}/gi, h(DATA.auth?.userTag || 'Zky#0'))
+    .replace(/\\{userid\\}/gi, h(DATA.auth?.uid || '1234567890'))
+    .replace(/\\{server\\}/gi, h(DATA.guild?.name || 'Server'))
+    .replace(/\\{panel\\}/gi, h(panelName || 'Support'))
+    .replace(/\\{padded_count\\}/gi, '0001')
+    .replace(/\\{count\\}/gi, '1')
+    .replace(/\\{channel\\}/gi, '<span class="dc-mention">#ticket-0001</span>');
+}
 function updatePanelPreview() {
   const box = document.getElementById('dcPreviewBox');
   if (!box) return;
   const col = (document.getElementById('pf_pcolor')?.value || '').trim() || DATA.appearance.embed_color;
-  box.style.borderLeftColor = /^#?[0-9a-f]{6}$/i.test(col) ? (col.startsWith('#') ? col : '#' + col) : '#18191c';
-  const em = (document.getElementById('pf_emoji')?.value || '').trim();
-  const title = (document.getElementById('pf_ptitle')?.value || document.getElementById('pf_name')?.value || 'support');
-  document.getElementById('pvTitle').textContent = (em && !em.startsWith('<') ? em + '  ' : '') + title;
+  const borderHex = /^#?[0-9a-f]{6}$/i.test(col) ? (col.startsWith('#') ? col : '#' + col) : '#18191c';
+  box.style.borderLeftColor = borderHex;
+
+  const panelName = document.getElementById('pf_name')?.value || 'Support';
+  const emRaw = (document.getElementById('pf_emoji')?.value || '').trim();
+  const emHtml = renderEmojiHtml(emRaw);
+  const mailHtml = renderEmojiHtml('modMail');
+  const sparkleHtml = renderEmojiHtml('sparkle');
+  const checkHtml = renderEmojiHtml('check');
+  const lockHtml = renderEmojiHtml('modLock');
+
+  const title = (document.getElementById('pf_ptitle')?.value || panelName || 'support');
+  const titleLead = emHtml || mailHtml;
+  document.getElementById('pvTitle').innerHTML = (titleLead ? titleLead + '&nbsp;&nbsp;' : '') + renderDiscordRich(title);
+
   const sub = document.getElementById('pf_psub')?.value || '';
   document.getElementById('pvSub').style.display = sub ? 'block' : 'none';
-  document.getElementById('pvSub').textContent = sub;
-  document.getElementById('pvBody').textContent = document.getElementById('pf_pbody')?.value || '';
+  document.getElementById('pvSub').innerHTML = renderDiscordRich(sub);
+  document.getElementById('pvBody').innerHTML = renderDiscordRich(document.getElementById('pf_pbody')?.value || '');
+
+  const pImgEl = document.getElementById('pvImg');
+  const pImgUrl = (document.getElementById('pf_pimg')?.value || '').trim();
+  if (pImgEl) {
+    if (pImgUrl.startsWith('http://') || pImgUrl.startsWith('https://')) { pImgEl.src = pImgUrl; pImgEl.style.display = 'block'; }
+    else { pImgEl.style.display = 'none'; }
+  }
+
   const foot = document.getElementById('pf_pfoot')?.value || '';
   document.getElementById('pvFoot').style.display = foot ? 'block' : 'none';
-  document.getElementById('pvFoot').textContent = foot;
+  document.getElementById('pvFoot').innerHTML = renderDiscordRich(foot);
+
   const b = document.getElementById('pvBtn');
-  b.textContent = document.getElementById('pf_blabel')?.value || 'Open Ticket';
+  const bLabel = h(document.getElementById('pf_blabel')?.value || 'Open Ticket');
+  b.innerHTML = (emHtml ? emHtml : '') + '<span>' + bLabel + '</span>';
   b.className = 'dc-btn ' + (document.getElementById('pf_bstyle')?.value || 'Secondary');
+
+  // Welcome Card Preview
+  const wBox = document.getElementById('dcWelcomePreviewBox');
+  if (wBox) {
+    wBox.style.borderLeftColor = borderHex;
+    const wTitleRaw = document.getElementById('pf_wtitle')?.value || 'ticket #{padded_count}  ·  {panel}';
+    const wBodyRaw = document.getElementById('pf_wbody')?.value || 'welcome {user} — staff will assist you shortly.';
+    document.getElementById('wvTitle').innerHTML = (mailHtml ? mailHtml + '&nbsp;&nbsp;' : '') + formatPreviewVars(wTitleRaw, panelName);
+    document.getElementById('wvBody').innerHTML = formatPreviewVars(wBodyRaw, panelName);
+    document.getElementById('wvMeta').innerHTML = (sparkleHtml ? sparkleHtml + '&nbsp;&nbsp;' : '') + '<strong>status</strong> &nbsp;·&nbsp; <code class="dc-code">open</code>';
+
+    const qLabels = [...document.querySelectorAll('.qf-label')].map(el => el.value.trim()).filter(Boolean);
+    const qaWrap = document.getElementById('wvQaWrap');
+    const qaEl = document.getElementById('wvQa');
+    if (qaWrap && qaEl) {
+      if (qLabels.length) {
+        qaWrap.style.display = 'block';
+        qaEl.innerHTML = qLabels.map(lbl => '<strong>' + h(lbl) + '</strong><span class="dc-quote">example answer...</span>').join('<div style="height:6px"></div>');
+      } else {
+        qaWrap.style.display = 'none';
+      }
+    }
+
+    const wImgEl = document.getElementById('wvImg');
+    const wImgUrl = (document.getElementById('pf_wimg')?.value || '').trim();
+    if (wImgEl) {
+      if (wImgUrl.startsWith('http://') || wImgUrl.startsWith('https://')) { wImgEl.src = wImgUrl; wImgEl.style.display = 'block'; }
+      else { wImgEl.style.display = 'none'; }
+    }
+
+    document.getElementById('wvFoot').textContent = 'ticket #0001  ·  opened just now';
+    document.getElementById('wvBtns').innerHTML =
+      '<button class="dc-btn Primary" type="button">' + (checkHtml || '') + '<span>Claim</span></button>'
+      + '<button class="dc-btn Danger" type="button">' + (lockHtml || '') + '<span>Close</span></button>';
+  }
 }
 function collectPanelForm() {
   const p = getEditingPanel();
