@@ -239,7 +239,9 @@ function applyBotPresence(client, presence = {}) {
     }
   }
 
-  client.user.setPresence({ status, activities });
+  if (typeof client.user.setPresence === 'function') {
+    client.user.setPresence({ status, activities });
+  }
   return { status, activity_type: activities.length ? typeKey : 'none', activity_text: activities[0]?.name || '' };
 }
 

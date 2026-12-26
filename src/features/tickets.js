@@ -1298,26 +1298,26 @@ async function handleTicketSlash(interaction) {
 
   if (sub === 'dashboard') {
     if (!isOwnerOrAdmin(interaction.member, cfg)) {
-      await replyV2(interaction, v2Notice(`${cross}   only admins or the server owner can access the ticket web customizer.`), { ephemeral: true });
+      await replyV2(interaction, v2Notice(`${cross}   only admins or the server owner can access the web dashboard.`), { ephemeral: true });
       return true;
     }
     if (interaction.options.getBoolean('regenerate')) {
       DB.regenerateWebSecret();
     }
-    const url = signDashboardUrl(gid);
+    const url = signDashboardUrl(gid, 'tickets');
     const setupNote = !hasConfiguredPublicUrl()
       ? `\n\n-# first time on bot-hosting.net? go to **Domains → Activate domains** in your bot panel, then run \`/ticket set-url url:https://your-domain.apps.bot-hosting.cloud\``
       : '';
     const linkBtn = new ButtonBuilder().setLabel('Open Zuko Ticket Dashboard').setStyle(ButtonStyle.Link).setURL(url);
     await replyV2(interaction, v2ModPanel({
-      title: `${mail}   **zuko ticket web customizer**`,
+      title: `${mail}   **zuko ticket web dashboard**`,
       subtitle: 'panels  ·  forms  ·  multi-panels  ·  categories  ·  transcripts',
       body:
         `${sp}   **live dashboard link** *(valid for 7 days — do not share outside admins)*\n` +
         `▸ ${url}\n\n` +
-        `-# customize embeds, form questions, naming formats, transcripts, and live-deploy panels straight from the webpage${setupNote}`,
+        `-# customize tickets and all other Zuko modules straight from the webpage${setupNote}`,
       innerRows: [new ActionRowBuilder().addComponents(linkBtn)],
-      footer: 'tip: run /ticket dashboard regenerate:True anytime to invalidate old links',
+      footer: 'tip: run /dashboard anytime to jump to any section',
       accentColor: getEmbedColor(cfg),
     }), { ephemeral: true });
     return true;

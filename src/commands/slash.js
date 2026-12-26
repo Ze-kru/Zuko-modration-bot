@@ -40,6 +40,7 @@ const {
 const {
   handleTicketSlash, handleTicketButton, handleTicketSelect, handleTicketModal, handleTicketAutocomplete,
 } = require('../features/tickets');
+const { signDashboardUrl } = require('../features/ticketLinks');
 const {
   buildMessageScanProgressPanel, handleMessageScanButton, scanGuildMessageHistory, requestStopMessageScan,
 } = require('../features/messages');
@@ -752,8 +753,23 @@ function buildSlashCommands(cfg = null) {
     .setDescription('Open a new support ticket')
     .addStringOption(o => o.setName('panel').setDescription('Choose a ticket category').setAutocomplete(true));
 
+  const dashboardCmd = new SlashCommandBuilder()
+    .setName('dashboard')
+    .setDescription('Open the All-in-One Zuko Web Dashboard to customize every bot feature (Admin+)')
+    .addStringOption(o => o.setName('section').setDescription('Jump directly to a dashboard section').addChoices(
+      { name: 'Overview', value: 'overview' },
+      { name: 'Tickets & Transcripts', value: 'tickets' },
+      { name: 'Moderation, Roles & FakePerms', value: 'moderation' },
+      { name: 'Security, Anti-Nuke, Anti-Raid & Filters', value: 'security' },
+      { name: 'Audit Logs', value: 'logs' },
+      { name: 'Welcome, Join Roles & Templates', value: 'welcome' },
+      { name: 'Leveling & Ignores', value: 'leveling' },
+      { name: 'Bot Appearance & Theme', value: 'appearance' },
+    ))
+    .addBooleanOption(o => o.setName('regenerate').setDescription('Invalidate old dashboard links & issue a fresh token'));
+
   const list = [
-    help, setup, ticketCmd, newTicketCmd, filterCmd, fakePermCmd, say, template, whois,
+    help, dashboardCmd, setup, ticketCmd, newTicketCmd, filterCmd, fakePermCmd, say, template, whois,
     ...(levelEnabled ? [levelCmd] : []),
     messageScan, ignore, accessCmd,
     ...buildModSlashCommands(),
@@ -1328,6 +1344,28 @@ async function handleSlashInteraction(client, interaction) {
   if (await handleModSlash(client, interaction)) return;
 
   if (await handleTicketSlash(interaction)) return;
+
+  if (cmd === 'dashboard') {
+    if (!isOwnerOrAdmin(interaction.member, cfg)) {
+      return replyV2(interaction, v2Notice(`${cross}   only admins or the server owner can open the Zuko web dashboard.`), { ephemeral: true });
+    }
+    if (interaction.options.getBoolean('regenerate')) {
+      DB.regenerateWebSecret();
+    }
+    const sec = interaction.options.getString('section') || 'overview';
+    const url = signDashboardUrl(gid, sec);
+    const linkBtn = new ButtonBuilder().setLabel('Open Zuko Web Dashboard').setStyle(ButtonStyle.Link).setURL(url);
+    return replyV2(interaction, v2ModPanel({
+      title: `${getEmoji(cfg, 'sparkle')}   **zuko all-in-one web dashboard**`,
+      subtitle: 'tickets · moderation · anti-nuke · anti-raid · filters · welcome · leveling · theme',
+      body:
+        `${getEmoji(cfg, 'key')}   **live dashboard link** *(valid for 7 days — do not share outside admins)*\n` +
+        `▸ ${url}`,
+      innerRows: [new ActionRowBuilder().addComponents(linkBtn)],
+      footer: 'run /dashboard regenerate:True anytime to revoke old links',
+      accentColor: getEmbedColor(cfg),
+    }), { ephemeral: true });
+  }
 
   if (cmd === 'help') {
     if (!hasCommandAccess(interaction.member, cfg, 'help')) {

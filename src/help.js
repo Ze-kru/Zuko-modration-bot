@@ -64,6 +64,7 @@ const HELP_CATEGORIES = [
     label: 'setup & leveling',
     emojiKey: 'sparkle',
     commands: [
+      { name: `/dashboard [section]  ·  ${PREFIX}dashboard`, desc: 'open the All-in-One Sapphire-style web customizer for every Zuko feature' },
       { name: `/conf color <hex|reset>`, desc: 'set the single general embed color across Zuko' },
       { name: `/conf status [status] [type] [text]`, desc: 'change bot status (online/idle/dnd) and activity text' },
       { name: `/conf leveling [enabled]`, desc: 'enable or disable leveling, /level slash command & level display' },

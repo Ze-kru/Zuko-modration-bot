@@ -57,9 +57,10 @@ function signDashboardParams(guildId, ttlMs = 7 * 86_400_000) {
   return { guildId, exp, sig };
 }
 
-function signDashboardUrl(guildId, ttlMs = 7 * 86_400_000) {
+function signDashboardUrl(guildId, section = null, ttlMs = 7 * 86_400_000) {
   const { exp, sig } = signDashboardParams(guildId, ttlMs);
-  return `${resolvePublicBaseUrl()}/dashboard?guild=${encodeURIComponent(guildId)}&exp=${exp}&sig=${sig}`;
+  const secQs = section ? `&sec=${encodeURIComponent(section)}` : '';
+  return `${resolvePublicBaseUrl()}/dashboard?guild=${encodeURIComponent(guildId)}&exp=${exp}&sig=${sig}${secQs}`;
 }
 
 function verifyDashboardToken(guildId, expRaw, sig) {

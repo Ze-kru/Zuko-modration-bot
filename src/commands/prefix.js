@@ -24,6 +24,8 @@ const { handleAntiRaidPrefix } = require('../features/antiRaid');
 const { handleFilterPrefix } = require('../features/filters');
 const { handleFakePermPrefix } = require('../features/fakePerms');
 const { handleTicketPrefix } = require('../features/tickets');
+const { signDashboardUrl } = require('../features/ticketLinks');
+const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('../v2');
 
 function parseTargetArgId(arg) {
   const m = String(arg || '').trim().match(/^<@!?(\d{17,20})>$/) || String(arg || '').trim().match(/^(\d{17,20})$/);
@@ -45,6 +47,21 @@ async function handlePrefixCommand(client, message, cfg, overrideText = null) {
   const cross = getEmoji(cfg, 'cross');
   const triggerLabel = overrideText !== null ? `@${BOT_NAME} ${command}` : `${PREFIX}${command}`;
   logInfo('PREFIX', `${message.author?.tag || message.author?.id} ran ${triggerLabel} in #${message.channel?.name || message.channelId} (${message.guild.name})`);
+
+  if (command === 'dashboard' || command === 'dash' || command === 'web') {
+    if (!isOwnerOrAdmin(message.member, cfg)) {
+      return replyV2(message, v2Notice(`${cross}   only admins or the server owner can open the web dashboard.`));
+    }
+    const url = signDashboardUrl(gid, 'overview');
+    return replyV2(message, v2Panel({
+      title: `${getEmoji(cfg, 'sparkle')}   **zuko web dashboard**`,
+      body: `▸ ${url}`,
+      innerRows: [new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setLabel('Open Dashboard').setStyle(ButtonStyle.Link).setURL(url)
+      )],
+      accentColor: getEmbedColor(cfg),
+    }));
+  }
 
   if (await handleTicketPrefix(message, command, args, cfg)) {
     return;
