@@ -745,6 +745,17 @@ function buildSlashCommands(cfg = null) {
         .addStringOption(o => o.setName('panel').setDescription('Panel to post').setRequired(true).setAutocomplete(true))
         .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
       )
+      .addSubcommand(s => s
+        .setName('require-role')
+        .setDescription('Require a role to open tickets on a panel')
+        .addStringOption(o => o.setName('panel').setDescription('Ticket panel').setRequired(true).setAutocomplete(true))
+        .addStringOption(o => o.setName('action').setDescription('Add, remove, or clear required roles').setRequired(true).addChoices(
+          { name: 'Add Required Role', value: 'add' },
+          { name: 'Remove Required Role', value: 'remove' },
+          { name: 'Clear All (Allow Everyone)', value: 'clear' },
+        ))
+        .addRoleOption(o => o.setName('role').setDescription('Role required to open tickets'))
+      )
       .addSubcommand(s => s.setName('list').setDescription('List all configured ticket panels'))
     );
 

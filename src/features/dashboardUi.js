@@ -954,6 +954,7 @@ function renderTicketPanels() {
     + '<h3>Roles</h3>'
     + '<div class="field"><label>Support Team Roles</label>' + rolePills(p.support_role_ids, 'pills_support') + '</div>'
     + '<div class="field"><label>Ping Roles When Opened</label>' + rolePills(p.ping_role_ids, 'pills_ping') + '</div>'
+    + '<div class="field"><label>Required Roles (user needs at least 1; empty = everyone)</label>' + rolePills(p.required_role_ids, 'pills_req') + '</div>'
     + '<div class="field"><label>Blacklisted Roles</label>' + rolePills(p.blacklisted_role_ids, 'pills_bl') + '</div>'
     + '<div class="toggle-row"><span>Ping Ticket Creator Inside Ticket</span><input id="pf_pingcreator" type="checkbox"' + (p.ping_creator!==false?' checked':'') + '></div>'
     + '<div style="display:flex;justify-content:space-between;align-items:center;margin:14px 0 8px"><h3 style="margin:0">Form Questions (' + (p.form_questions?.length||0) + '/5)</h3>'
@@ -1020,6 +1021,7 @@ function collectPanelForm() {
     welcome_image_url: document.getElementById('pf_wimg').value,
     support_role_ids: readPills('pills_support'),
     ping_role_ids: readPills('pills_ping'),
+    required_role_ids: readPills('pills_req'),
     blacklisted_role_ids: readPills('pills_bl'),
     ping_creator: document.getElementById('pf_pingcreator').checked,
     form_questions: qs,
@@ -1201,6 +1203,7 @@ function renderTicketSettings() {
     + '<button class="btn primary" onclick="saveTicketSettings()">Save Ticket Settings</button></div>'
     + '<div class="card"><h3>Global Ticket Roles</h3>'
     + '<div class="field"><label>Global Support Team Roles</label>' + rolePills(t.global_support_role_ids, 'st_pills_sup') + '</div>'
+    + '<div class="field"><label>Global Required Roles (empty = everyone)</label>' + rolePills(t.global_required_role_ids, 'st_pills_req') + '</div>'
     + '<div class="field"><label>Global Blacklisted Roles</label>' + rolePills(t.global_blacklisted_role_ids, 'st_pills_bl') + '</div>'
     + '</div></div>';
 }
@@ -1221,6 +1224,7 @@ async function saveTicketSettings() {
         global_max_open: Number(document.getElementById('st_maxopen').value) || 3,
         auto_close_hours: Number(document.getElementById('st_autoclose').value) || 0,
         global_support_role_ids: readPills('st_pills_sup'),
+        global_required_role_ids: readPills('st_pills_req'),
         global_blacklisted_role_ids: readPills('st_pills_bl'),
       }
     });

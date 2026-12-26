@@ -42,6 +42,7 @@ const DEFAULT_PANEL = Object.freeze({
   closed_category_id: null,
   support_role_ids: [],
   ping_role_ids: [],
+  required_role_ids: [],
   blacklisted_role_ids: [],
   ping_creator: true,
   max_open_per_user: 1,
@@ -56,6 +57,7 @@ function defaultTicketConfig() {
     enabled: true,
     transcript_channel_id: null,
     global_support_role_ids: [],
+    global_required_role_ids: [],
     global_blacklisted_role_ids: [],
     global_max_open: 3,
     close_mode: 'archive', // 'archive' | 'delete'
@@ -80,8 +82,9 @@ function getTicketConfig(guildId) {
   return {
     ...base,
     ...raw,
-    global_support_role_ids: Array.isArray(raw.global_support_role_ids) ? raw.global_support_role_ids : [],
-    global_blacklisted_role_ids: Array.isArray(raw.global_blacklisted_role_ids) ? raw.global_blacklisted_role_ids : [],
+    global_support_role_ids: Array.isArray(raw.global_support_role_ids) ? raw.global_support_role_ids.filter(Boolean) : [],
+    global_required_role_ids: Array.isArray(raw.global_required_role_ids) ? raw.global_required_role_ids.filter(Boolean) : [],
+    global_blacklisted_role_ids: Array.isArray(raw.global_blacklisted_role_ids) ? raw.global_blacklisted_role_ids.filter(Boolean) : [],
     panels: Array.isArray(raw.panels) ? raw.panels.map(normalizePanel) : [],
     multipanels: Array.isArray(raw.multipanels) ? raw.multipanels.map(normalizeMultiPanel) : [],
   };
@@ -92,6 +95,9 @@ function saveTicketConfig(guildId, nextTicketCfg) {
   const merged = {
     ...cur,
     ...nextTicketCfg,
+    global_support_role_ids: Array.isArray(nextTicketCfg.global_support_role_ids) ? nextTicketCfg.global_support_role_ids.filter(Boolean) : cur.global_support_role_ids,
+    global_required_role_ids: Array.isArray(nextTicketCfg.global_required_role_ids) ? nextTicketCfg.global_required_role_ids.filter(Boolean) : cur.global_required_role_ids,
+    global_blacklisted_role_ids: Array.isArray(nextTicketCfg.global_blacklisted_role_ids) ? nextTicketCfg.global_blacklisted_role_ids.filter(Boolean) : cur.global_blacklisted_role_ids,
     panels: Array.isArray(nextTicketCfg.panels) ? nextTicketCfg.panels.slice(0, 25).map(normalizePanel) : cur.panels,
     multipanels: Array.isArray(nextTicketCfg.multipanels) ? nextTicketCfg.multipanels.slice(0, 15).map(normalizeMultiPanel) : cur.multipanels,
   };
@@ -118,6 +124,7 @@ function normalizePanel(raw = {}) {
     mode: raw.mode === 'thread' ? 'thread' : 'channel',
     support_role_ids: Array.isArray(raw.support_role_ids) ? raw.support_role_ids.filter(Boolean) : [],
     ping_role_ids: Array.isArray(raw.ping_role_ids) ? raw.ping_role_ids.filter(Boolean) : [],
+    required_role_ids: Array.isArray(raw.required_role_ids) ? raw.required_role_ids.filter(Boolean) : [],
     blacklisted_role_ids: Array.isArray(raw.blacklisted_role_ids) ? raw.blacklisted_role_ids.filter(Boolean) : [],
     ping_creator: raw.ping_creator !== false,
     max_open_per_user: Math.max(1, Math.min(10, Number(raw.max_open_per_user) || 1)),
@@ -214,6 +221,50 @@ function isUserTicketBlacklisted(member, panel, tCfg) {
     if (memberHasRole(member, rid)) return true;
   }
   return false;
+}
+
+function getMissingRequiredRoles(guild, member, panel, tCfg) {
+  const validIds = (ids) => [...new Set((ids || []).filter(Boolean))].filter(rid => guild.roles?.cache?.has?.(rid));
+  const globalReq = validIds(tCfg?.global_required_role_ids);
+  if (globalReq.length && !globalReq.some(rid => memberHasRole(member, rid))) {
+    return { scope: 'global', roles: globalReq };
+  }
+  const panelReq = validIds(panel?.required_role_ids);
+  if (panelReq.length && !panelReq.some(rid => memberHasRole(member, rid))) {
+    return { scope: 'panel', roles: panelReq };
+  }
+  return null;
+}
+
+function checkTicketEligibility(guild, member, panel, tCfg) {
+  const guildCfg = DB.getConfig(guild.id);
+  const cross = getEmoji(guildCfg, 'cross');
+  if (!tCfg.enabled) {
+    return { ok: false, error: `${cross}   the ticket system is currently disabled.` };
+  }
+  if (isUserTicketBlacklisted(member, panel, tCfg)) {
+    return { ok: false, error: `${cross}   you are blacklisted from opening tickets.` };
+  }
+  const missingReq = getMissingRequiredRoles(guild, member, panel, tCfg);
+  if (missingReq) {
+    const roleMentions = missingReq.roles.map(rid => `<@&${rid}>`).join(', ');
+    const targetLabel = missingReq.scope === 'global' ? 'tickets on this server' : `**${panel.name}** tickets`;
+    return {
+      ok: false,
+      error: `${cross}   you need one of these required role(s) to open ${targetLabel}: ${roleMentions}`,
+    };
+  }
+  const allTickets = DB.getGuildTickets(guild.id);
+  const userOpen = allTickets.filter(t => t.user_id === member.id && t.status === 'open');
+  if (userOpen.length >= tCfg.global_max_open) {
+    return { ok: false, error: `${cross}   you already have **${userOpen.length}** open ticket(s) (server limit: ${tCfg.global_max_open}).` };
+  }
+  const panelOpen = userOpen.filter(t => t.panel_id === panel.id);
+  if (panelOpen.length >= (panel.max_open_per_user || 1)) {
+    const existing = panelOpen[0]?.channel_id ? ` (<#${panelOpen[0].channel_id}>)` : '';
+    return { ok: false, error: `${cross}   you already have an open **${panel.name}** ticket${existing}.` };
+  }
+  return { ok: true };
 }
 
 function resolveOpenCategoryId(guild, panel) {
@@ -486,23 +537,8 @@ async function openTicketFromPanel(guild, member, panel, answers = [], { sourceC
   const tCfg = getTicketConfig(guild.id);
   const cross = getEmoji(guildCfg, 'cross');
 
-  if (!tCfg.enabled) {
-    return { ok: false, error: `${cross}   the ticket system is currently disabled.` };
-  }
-  if (isUserTicketBlacklisted(member, panel, tCfg)) {
-    return { ok: false, error: `${cross}   you are blacklisted from opening tickets.` };
-  }
-
-  const allTickets = DB.getGuildTickets(guild.id);
-  const userOpen = allTickets.filter(t => t.user_id === member.id && t.status === 'open');
-  if (userOpen.length >= tCfg.global_max_open) {
-    return { ok: false, error: `${cross}   you already have **${userOpen.length}** open ticket(s) (server limit: ${tCfg.global_max_open}).` };
-  }
-  const panelOpen = userOpen.filter(t => t.panel_id === panel.id);
-  if (panelOpen.length >= (panel.max_open_per_user || 1)) {
-    const existing = panelOpen[0]?.channel_id ? ` (<#${panelOpen[0].channel_id}>)` : '';
-    return { ok: false, error: `${cross}   you already have an open **${panel.name}** ticket${existing}.` };
-  }
+  const eligibility = checkTicketEligibility(guild, member, panel, tCfg);
+  if (!eligibility.ok) return eligibility;
 
   const num = DB.nextTicketNum(guild.id);
   const rawChName = formatTicketVars(panel.naming_format || 'ticket-{padded_count}', {
@@ -944,13 +980,18 @@ async function handleOpenTrigger(interaction, panelId) {
     return replyV2(interaction, v2Notice(`${getEmoji(cfg, 'cross')}   this ticket panel no longer exists.`), { ephemeral: true });
   }
 
+  const eligibility = checkTicketEligibility(interaction.guild, interaction.member, panel, tCfg);
+  if (!eligibility.ok) {
+    return replyV2(interaction, v2Notice(eligibility.error), { ephemeral: true, allowedMentions: { parse: [] } });
+  }
+
   if (panel.form_questions?.length > 0) {
     return interaction.showModal(buildOpenModal(panel));
   }
 
   await interaction.deferReply({ ephemeral: true });
   const res = await openTicketFromPanel(interaction.guild, interaction.member, panel, [], { sourceChannel: interaction.channel });
-  if (!res.ok) return replyV2(interaction, v2Notice(res.error), { ephemeral: true });
+  if (!res.ok) return replyV2(interaction, v2Notice(res.error), { ephemeral: true, allowedMentions: { parse: [] } });
   return replyV2(interaction, v2Notice(
     `${getEmoji(cfg, 'check')}   opened your ticket in <#${res.channel.id}>.`
   ), { ephemeral: true });
@@ -1164,7 +1205,7 @@ async function handleTicketModal(interaction) {
     }));
     await interaction.deferReply({ ephemeral: true });
     const res = await openTicketFromPanel(interaction.guild, interaction.member, panel, answers, { sourceChannel: interaction.channel });
-    if (!res.ok) return replyV2(interaction, v2Notice(res.error), { ephemeral: true });
+    if (!res.ok) return replyV2(interaction, v2Notice(res.error), { ephemeral: true, allowedMentions: { parse: [] } });
     await replyV2(interaction, v2Notice(`${getEmoji(cfg, 'check')}   opened your ticket in <#${res.channel.id}>.`), { ephemeral: true });
     return true;
   }
@@ -1356,13 +1397,52 @@ async function handleTicketSlash(interaction) {
     }
     if (sub === 'list') {
       const pLines = tCfg.panels.length
-        ? tCfg.panels.map(p => `▸ \`${p.id}\`  ·  **${p.name}** *(${p.mode}, ${p.form_questions?.length || 0} form qs)*`).join('\n')
+        ? tCfg.panels.map(p => {
+            const reqText = p.required_role_ids?.length
+              ? ` · req: ${p.required_role_ids.map(r => `<@&${r}>`).join(', ')}`
+              : '';
+            return `▸ \`${p.id}\`  ·  **${p.name}** *(${p.mode}, ${p.form_questions?.length || 0} form qs${reqText})*`;
+          }).join('\n')
         : '*no panels yet — run `/ticket quicksetup` or open `/ticket dashboard`.*';
       await replyV2(interaction, v2ModPanel({
         title: `${mail}   **ticket panels (${tCfg.panels.length})**`,
         body: pLines,
         accentColor: getEmbedColor(cfg),
-      }), { ephemeral: true });
+      }), { ephemeral: true, allowedMentions: { parse: [] } });
+      return true;
+    }
+    if (sub === 'require-role') {
+      const panelId = interaction.options.getString('panel', true);
+      const act = interaction.options.getString('action', true);
+      const role = interaction.options.getRole('role');
+      const idx = tCfg.panels.findIndex(p => p.id === panelId);
+      if (idx === -1) {
+        await replyV2(interaction, v2Notice(`${cross}   panel \`${panelId}\` not found.`), { ephemeral: true });
+        return true;
+      }
+      const curPanel = tCfg.panels[idx];
+      let nextIds = [...(curPanel.required_role_ids || [])];
+      if (act === 'clear') {
+        nextIds = [];
+      } else {
+        if (!role) {
+          await replyV2(interaction, v2Notice(`${cross}   pick a **role** when adding or removing a required role.`), { ephemeral: true });
+          return true;
+        }
+        if (act === 'add') {
+          if (!nextIds.includes(role.id)) nextIds.push(role.id);
+        } else {
+          nextIds = nextIds.filter(r => r !== role.id);
+        }
+      }
+      tCfg.panels[idx] = normalizePanel({ ...curPanel, required_role_ids: nextIds });
+      saveTicketConfig(gid, { panels: tCfg.panels });
+      const summary = nextIds.length
+        ? nextIds.map(r => `<@&${r}>`).join(', ')
+        : '*none (everyone allowed)*';
+      await replyV2(interaction, v2Notice(
+        `${check}   required roles for **${curPanel.name}**: ${summary}`
+      ), { ephemeral: true, allowedMentions: { parse: [] } });
       return true;
     }
     if (sub === 'send') {
@@ -1624,7 +1704,7 @@ async function handleTicketPrefix(message, command, args, cfg) {
       return true;
     }
     const res = await openTicketFromPanel(message.guild, message.member, panel, [], { sourceChannel: message.channel });
-    await replyV2(message, v2Notice(res.ok ? `${check}   opened your ticket in <#${res.channel.id}>.` : res.error));
+    await replyV2(message, v2Notice(res.ok ? `${check}   opened your ticket in <#${res.channel.id}>.` : res.error), { allowedMentions: { parse: [] } });
     return true;
   }
 
