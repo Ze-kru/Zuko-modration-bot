@@ -9,14 +9,14 @@ const { PREFIX } = require('../constants');
 const { logInfo, logWarn, logError } = require('../logger');
 const {
   fmtDuration, parseHexColor, parseEmojiObject, getEmoji, getEmbedColor,
-  isOwnerOrAdmin, isAuthorized, memberHasRole,
+  isOwner, isOwnerOrAdmin, isAuthorized, memberHasRole,
 } = require('../utils');
 const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle,
   v2ModPanel, v2Notice, v2Payload, replyV2, sendV2,
 } = require('../v2');
 const {
-  signDashboardUrl, signTranscriptUrl, hasConfiguredPublicUrl,
+  signDashboardUrl, signTranscriptUrl, hasConfiguredPublicUrl, isOAuthConfigured,
 } = require('./ticketLinks');
 
 const DEFAULT_PANEL = Object.freeze({
@@ -1269,8 +1269,8 @@ async function handleTicketSlash(interaction) {
   const sub = interaction.options.getSubcommand(true);
 
   if (sub === 'set-url') {
-    if (!isOwnerOrAdmin(interaction.member, cfg)) {
-      await replyV2(interaction, v2Notice(`${cross}   only admins or the server owner can set the dashboard URL.`), { ephemeral: true });
+    if (!isOwner(interaction.user.id)) {
+      await replyV2(interaction, v2Notice(`${cross}   only the **bot owner** can change the global dashboard URL.`), { ephemeral: true });
       return true;
     }
     if (interaction.options.getBoolean('clear')) {
@@ -1302,6 +1302,10 @@ async function handleTicketSlash(interaction) {
       return true;
     }
     if (interaction.options.getBoolean('regenerate')) {
+      if (!isOwner(interaction.user.id)) {
+        await replyV2(interaction, v2Notice(`${cross}   only the **bot owner** can regenerate global web session secrets.`), { ephemeral: true });
+        return true;
+      }
       DB.regenerateWebSecret();
     }
     const url = signDashboardUrl(gid, 'tickets', interaction.user.id);
@@ -1576,6 +1580,17 @@ async function handleTicketPrefix(message, command, args, cfg) {
         return true;
       }
       const url = signDashboardUrl(gid, 'tickets', message.author.id);
+      if (isOAuthConfigured()) {
+        await replyV2(message, v2ModPanel({
+          title: `${getEmoji(cfg, 'modMail')}   **ticket web dashboard**`,
+          body: `${getEmoji(cfg, 'sparkle')}   sign in with Discord to customize **${message.guild.name}** tickets:\n▸ ${url}`,
+          innerRows: [new ActionRowBuilder().addComponents(
+            new ButtonBuilder().setLabel('Open Ticket Dashboard').setStyle(ButtonStyle.Link).setURL(url)
+          )],
+          accentColor: getEmbedColor(cfg),
+        }));
+        return true;
+      }
       await sendV2(message.author, v2ModPanel({
         title: `${getEmoji(cfg, 'modMail')}   **ticket web customizer**`,
         body: `${getEmoji(cfg, 'sparkle')}   **your personal link**  ·  ${url}`,

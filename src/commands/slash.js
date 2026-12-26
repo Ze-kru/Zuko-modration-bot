@@ -40,7 +40,7 @@ const {
 const {
   handleTicketSlash, handleTicketButton, handleTicketSelect, handleTicketModal, handleTicketAutocomplete,
 } = require('../features/tickets');
-const { signDashboardUrl } = require('../features/ticketLinks');
+const { signDashboardUrl, isOAuthConfigured } = require('../features/ticketLinks');
 const {
   buildMessageScanProgressPanel, handleMessageScanButton, scanGuildMessageHistory, requestStopMessageScan,
 } = require('../features/messages');
@@ -1190,6 +1190,9 @@ async function handleSetupSlash(interaction) {
   }
 
   if (!group && sub === 'status') {
+    if (!isOwner(interaction.user.id)) {
+      return replyV2(interaction, v2Notice(`${cross}   only the **bot owner** can view or change ${BOT_NAME}'s global Discord status.`), { ephemeral: true });
+    }
     const nextStatus = interaction.options.getString('status');
     const nextType   = interaction.options.getString('type');
     const nextText   = interaction.options.getString('text');
@@ -1231,6 +1234,9 @@ async function handleSetupSlash(interaction) {
 
   if (group === 'emojis') {
     if (sub === 'sync') {
+      if (!isOwner(interaction.user.id)) {
+        return replyV2(interaction, v2Notice(`${cross}   only the **bot owner** can sync global Developer Portal emojis.`), { ephemeral: true });
+      }
       await interaction.deferReply({ ephemeral: true });
       const res = await syncApplicationEmojis(interaction.client);
       return replyV2(interaction, v2Notice(
@@ -1350,6 +1356,9 @@ async function handleSlashInteraction(client, interaction) {
       return replyV2(interaction, v2Notice(`${cross}   only admins or the server owner can open the Zuko web dashboard.`), { ephemeral: true });
     }
     if (interaction.options.getBoolean('regenerate')) {
+      if (!isOwner(interaction.user.id)) {
+        return replyV2(interaction, v2Notice(`${cross}   only the **bot owner** can regenerate global session secrets.`), { ephemeral: true });
+      }
       DB.regenerateWebSecret();
     }
     const sec = interaction.options.getString('section') || 'overview';
@@ -1358,11 +1367,11 @@ async function handleSlashInteraction(client, interaction) {
     return replyV2(interaction, v2ModPanel({
       title: `${getEmoji(cfg, 'sparkle')}   **zuko all-in-one web dashboard**`,
       subtitle: 'tickets · moderation · anti-nuke · anti-raid · filters · welcome · leveling · theme',
-      body:
-        `${getEmoji(cfg, 'key')}   **your personal dashboard link** *(bound to your Discord admin account)*\n` +
-        `▸ ${url}`,
+      body: isOAuthConfigured()
+        ? `${getEmoji(cfg, 'key')}   **dashboard link** *(sign in with your Discord account to authorize)*\n▸ ${url}`
+        : `${getEmoji(cfg, 'key')}   **your personal dashboard link** *(bound to your Discord admin account)*\n▸ ${url}`,
       innerRows: [new ActionRowBuilder().addComponents(linkBtn)],
-      footer: 'links verify your live Discord admin status · do not share',
+      footer: 'dashboard verifies your live Discord admin & owner permissions',
       accentColor: getEmbedColor(cfg),
     }), { ephemeral: true });
   }

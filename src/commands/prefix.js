@@ -5,9 +5,9 @@ const { logInfo } = require('../logger');
 const { PREFIX, DEFAULT_EMBED_COLOR, BOT_NAME } = require('../constants');
 const {
   fmt, fmtDuration, parseHexColor, formatHexColor, getEmoji, getEmbedColor,
-  isOwnerOrAdmin, isAuthorized, hasCommandAccess,
+  isOwner, isOwnerOrAdmin, isAuthorized, hasCommandAccess,
 } = require('../utils');
-const { v2Notice, v2Panel, v2Payload, sendV2, replyV2 } = require('../v2');
+const { v2Notice, v2Panel, v2Payload, sendV2, replyV2, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('../v2');
 const { sendHelpMenu } = require('../help');
 const { handleModPrefixCommand } = require('../features/moderation');
 const { sendWhoisCard } = require('../features/whois');
@@ -24,8 +24,7 @@ const { handleAntiRaidPrefix } = require('../features/antiRaid');
 const { handleFilterPrefix } = require('../features/filters');
 const { handleFakePermPrefix } = require('../features/fakePerms');
 const { handleTicketPrefix } = require('../features/tickets');
-const { signDashboardUrl } = require('../features/ticketLinks');
-const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('../v2');
+const { signDashboardUrl, isOAuthConfigured } = require('../features/ticketLinks');
 
 function parseTargetArgId(arg) {
   const m = String(arg || '').trim().match(/^<@!?(\d{17,20})>$/) || String(arg || '').trim().match(/^(\d{17,20})$/);
@@ -53,6 +52,18 @@ async function handlePrefixCommand(client, message, cfg, overrideText = null) {
       return replyV2(message, v2Notice(`${cross}   only admins or the server owner can open the web dashboard.`));
     }
     const url = signDashboardUrl(gid, 'overview', message.author.id);
+    if (isOAuthConfigured()) {
+      return replyV2(message, v2Panel({
+        title: `${getEmoji(cfg, 'sparkle')}   **zuko web dashboard**`,
+        body:
+          `sign in with your Discord account to authorize and manage **${message.guild.name}**.\n` +
+          `▸ ${url}`,
+        innerRows: [new ActionRowBuilder().addComponents(
+          new ButtonBuilder().setLabel('Open Zuko Dashboard').setStyle(ButtonStyle.Link).setURL(url)
+        )],
+        accentColor: getEmbedColor(cfg),
+      }));
+    }
     const reply = await replyV2(message, v2Panel({
       title: `${getEmoji(cfg, 'sparkle')}   **zuko web dashboard**`,
       body:
@@ -69,13 +80,11 @@ async function handlePrefixCommand(client, message, cfg, overrideText = null) {
       accentColor: getEmbedColor(cfg),
     }), { guildId: gid }).catch(() => null);
     if (!dmSent && reply) {
-      await reply.edit?.({
-        ...require('../v2').v2Payload(v2Panel({
-          title: `${getEmoji(cfg, 'sparkle')}   **zuko web dashboard**`,
-          body: `couldn't DM you — use \`/dashboard\` instead so Discord keeps the link private to only you.`,
-          accentColor: getEmbedColor(cfg),
-        }), { guildId: gid }),
-      }).catch(() => {});
+      await reply.edit?.(v2Payload(v2Panel({
+        title: `${getEmoji(cfg, 'sparkle')}   **zuko web dashboard**`,
+        body: `couldn't DM you — use \`/dashboard\` instead so Discord keeps the link private to only you.`,
+        accentColor: getEmbedColor(cfg),
+      }), { guildId: gid })).catch(() => {});
     }
     return reply;
   }

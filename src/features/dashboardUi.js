@@ -276,24 +276,25 @@ function renderOverview() {
     + '<div class="toggle-row"><div><span>Anti-Raid Shield</span><small>' + (sec.antiraid.enabled ? sec.antiraid.threshold + '/' + Math.round(sec.antiraid.windowMs/1000) + 's → ' + sec.antiraid.punishment : 'Standby / Disabled') + '</small></div><button class="btn" onclick="setSection(\\'security\\')">Configure</button></div>'
     + '<div class="toggle-row"><div><span>Scam &amp; Auto-Filters</span><small>Scam: ' + (sec.filter.scamEnabled ? 'ON' : 'OFF') + ' · ' + sec.filter.words.length + ' blocked words</small></div><button class="btn" onclick="setSection(\\'security\\')">Configure</button></div>'
     + '</div>'
-    + '<div class="card"><h3>Quick Presence &amp; Color</h3>'
-    + '<div class="field"><label>Global Embed Color</label><input id="ov_color" type="text" value="' + h(app.embed_color) + '"></div>'
-    + '<div class="field"><label>Bot Status</label><select id="ov_status"><option value="online"' + (app.presence_status==='online'?' selected':'') + '>Online</option><option value="idle"' + (app.presence_status==='idle'?' selected':'') + '>Idle</option><option value="dnd"' + (app.presence_status==='dnd'?' selected':'') + '>DND</option><option value="invisible"' + (app.presence_status==='invisible'?' selected':'') + '>Invisible</option></select></div>'
-    + '<div class="field"><label>Activity Text</label><input id="ov_text" type="text" placeholder="Watching over {members} members" value="' + h(app.presence_text) + '"></div>'
+    + '<div class="card"><h3>Quick ' + (DATA.auth?.isBotOwner ? 'Presence &amp; Color' : 'Server Theme') + '</h3>'
+    + '<div class="field"><label>Server Embed Color</label><input id="ov_color" type="text" value="' + h(app.embed_color) + '"></div>'
+    + (DATA.auth?.isBotOwner
+      ? '<div class="field"><label>Bot Status (Bot Owner Only)</label><select id="ov_status"><option value="online"' + (app.presence_status==='online'?' selected':'') + '>Online</option><option value="idle"' + (app.presence_status==='idle'?' selected':'') + '>Idle</option><option value="dnd"' + (app.presence_status==='dnd'?' selected':'') + '>DND</option><option value="invisible"' + (app.presence_status==='invisible'?' selected':'') + '>Invisible</option></select></div>'
+        + '<div class="field"><label>Activity Text (Bot Owner Only)</label><input id="ov_text" type="text" placeholder="Watching over {members} members" value="' + h(app.presence_text) + '"></div>'
+      : '')
     + '<button class="btn primary" onclick="saveQuickOverview()">Save Quick Settings</button>'
     + '</div></div>';
 }
 
 async function saveQuickOverview() {
   try {
-    await apiPost('/api/bot/appearance', {
-      data: {
-        embed_color: document.getElementById('ov_color').value,
-        presence_status: document.getElementById('ov_status').value,
-        presence_type: DATA.appearance.presence_type === 'none' && document.getElementById('ov_text').value ? 'watching' : DATA.appearance.presence_type,
-        presence_text: document.getElementById('ov_text').value,
-      }
-    });
+    const payloadData = { embed_color: document.getElementById('ov_color').value };
+    if (DATA.auth?.isBotOwner && document.getElementById('ov_status')) {
+      payloadData.presence_status = document.getElementById('ov_status').value;
+      payloadData.presence_type = DATA.appearance.presence_type === 'none' && document.getElementById('ov_text').value ? 'watching' : DATA.appearance.presence_type;
+      payloadData.presence_text = document.getElementById('ov_text').value;
+    }
+    await apiPost('/api/bot/appearance', { data: payloadData });
     await refreshData();
     toast('Saved quick settings');
     render();
@@ -304,19 +305,24 @@ async function saveQuickOverview() {
 function renderAppearance() {
   const a = DATA.appearance;
   const slots = Object.keys(a.portal_defaults || {}).filter(k => !EMOJI_SEARCH || k.toLowerCase().includes(EMOJI_SEARCH.toLowerCase()));
+  const presenceHtml = DATA.auth?.isBotOwner
+    ? '<h3>Bot Presence &amp; Watching Text (Bot Owner Only)</h3>'
+      + '<div class="row3"><div class="field"><label>Status</label><select id="ap_status"><option value="online"' + (a.presence_status==='online'?' selected':'') + '>Online</option><option value="idle"' + (a.presence_status==='idle'?' selected':'') + '>Idle</option><option value="dnd"' + (a.presence_status==='dnd'?' selected':'') + '>DND</option><option value="invisible"' + (a.presence_status==='invisible'?' selected':'') + '>Invisible</option></select></div>'
+      + '<div class="field"><label>Activity Type</label><select id="ap_type"><option value="watching"' + (a.presence_type==='watching'?' selected':'') + '>Watching</option><option value="playing"' + (a.presence_type==='playing'?' selected':'') + '>Playing</option><option value="listening"' + (a.presence_type==='listening'?' selected':'') + '>Listening to</option><option value="competing"' + (a.presence_type==='competing'?' selected':'') + '>Competing in</option><option value="custom"' + (a.presence_type==='custom'?' selected':'') + '>Custom</option><option value="none"' + (a.presence_type==='none'?' selected':'') + '>None</option></select></div>'
+      + '<div class="field"><label>Activity Sentence</label><input id="ap_text" type="text" placeholder="{members} members · /help" value="' + h(a.presence_text) + '"></div></div>'
+    : '';
+
   return '<div class="split"><div>'
-    + '<div class="card"><h3>Global Theme Color (Components V2)</h3>'
+    + '<div class="card"><h3>Server Theme Color (Components V2)</h3>'
     + '<div class="row2"><div class="field"><label>Hex Color Picker</label><input id="ap_picker" type="color" style="height:40px;width:100%;background:var(--input);border:1px solid var(--border);border-radius:8px;padding:3px" value="' + h(a.embed_color) + '" oninput="document.getElementById(\\'ap_hex\\').value=this.value.toUpperCase();updateThemePreview()"></div>'
     + '<div class="field"><label>Hex Code</label><input id="ap_hex" type="text" value="' + h(a.embed_color) + '" oninput="updateThemePreview()"></div></div>'
     + '<div class="toggle-row"><div><span>Leveling Module Enabled</span><small>When off, hides /level slash command, help entries &amp; profile lines</small></div><input id="ap_lvl" type="checkbox"' + (a.level_enabled?' checked':'') + '></div>'
     + '<div class="toggle-row"><div><span>Welcome Module Enabled</span><small>When off, hides welcome announcements and /help welcome entries</small></div><input id="ap_wel" type="checkbox"' + (a.welcome_enabled?' checked':'') + '></div>'
-    + '<h3>Bot Presence &amp; Watching Text</h3>'
-    + '<div class="row3"><div class="field"><label>Status</label><select id="ap_status"><option value="online"' + (a.presence_status==='online'?' selected':'') + '>Online</option><option value="idle"' + (a.presence_status==='idle'?' selected':'') + '>Idle</option><option value="dnd"' + (a.presence_status==='dnd'?' selected':'') + '>DND</option><option value="invisible"' + (a.presence_status==='invisible'?' selected':'') + '>Invisible</option></select></div>'
-    + '<div class="field"><label>Activity Type</label><select id="ap_type"><option value="watching"' + (a.presence_type==='watching'?' selected':'') + '>Watching</option><option value="playing"' + (a.presence_type==='playing'?' selected':'') + '>Playing</option><option value="listening"' + (a.presence_type==='listening'?' selected':'') + '>Listening to</option><option value="competing"' + (a.presence_type==='competing'?' selected':'') + '>Competing in</option><option value="custom"' + (a.presence_type==='custom'?' selected':'') + '>Custom</option><option value="none"' + (a.presence_type==='none'?' selected':'') + '>None</option></select></div>'
-    + '<div class="field"><label>Activity Sentence</label><input id="ap_text" type="text" placeholder="{members} members · /help" value="' + h(a.presence_text) + '"></div></div>'
-    + '<div class="btn-row"><button class="btn primary" onclick="saveAppearance()">Save Appearance &amp; Presence</button>'
+    + presenceHtml
+    + '<div class="btn-row"><button class="btn primary" onclick="saveAppearance()">Save Theme &amp; Modules</button>'
     + '<button class="btn" onclick="resetThemeColor()">Reset Color (#18191C)</button>'
-    + '<button class="btn" onclick="syncPortalEmojis()">Sync Portal Emojis</button></div>'
+    + (DATA.auth?.isBotOwner ? '<button class="btn" onclick="syncPortalEmojis()">Sync Portal Emojis</button>' : '')
+    + '</div>'
     + '</div>'
     + '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px"><h3 style="margin:0">Custom Emoji Overrides (' + slots.length + ')</h3>'
     + '<input type="text" placeholder="Filter emoji slots..." style="max-width:210px" value="' + h(EMOJI_SEARCH) + '" oninput="EMOJI_SEARCH=this.value;render()"></div>'
@@ -351,18 +357,19 @@ async function saveAppearance(colorMode) {
     const val = el.value.trim();
     if (val) emojis[el.dataset.slot] = val;
   });
+  const payloadData = {
+    embed_color: colorMode === 'reset' ? 'reset' : document.getElementById('ap_hex').value,
+    level_enabled: document.getElementById('ap_lvl').checked,
+    welcome_enabled: document.getElementById('ap_wel').checked,
+    emojis,
+  };
+  if (DATA.auth?.isBotOwner && document.getElementById('ap_status')) {
+    payloadData.presence_status = document.getElementById('ap_status').value;
+    payloadData.presence_type = document.getElementById('ap_type').value;
+    payloadData.presence_text = document.getElementById('ap_text').value;
+  }
   try {
-    await apiPost('/api/bot/appearance', {
-      data: {
-        embed_color: colorMode === 'reset' ? 'reset' : document.getElementById('ap_hex').value,
-        level_enabled: document.getElementById('ap_lvl').checked,
-        welcome_enabled: document.getElementById('ap_wel').checked,
-        presence_status: document.getElementById('ap_status').value,
-        presence_type: document.getElementById('ap_type').value,
-        presence_text: document.getElementById('ap_text').value,
-        emojis,
-      }
-    });
+    await apiPost('/api/bot/appearance', { data: payloadData });
     await refreshData();
     toast('Saved bot theme & presence');
     render();

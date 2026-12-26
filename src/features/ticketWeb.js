@@ -142,6 +142,7 @@ async function authorizeDashboardActor(req, client, guildId, query = {}, body = 
     guild,
     uid,
     userTag,
+    isBotOwner: isOwner(uid),
     isStrictOwner: strictOwner,
   };
 }
@@ -196,6 +197,7 @@ function buildGuildPayload(client, guildId, authCtx = null) {
       mode: authCtx.mode,
       uid: authCtx.uid,
       userTag: authCtx.userTag,
+      isBotOwner: Boolean(authCtx.isBotOwner),
       isStrictOwner: Boolean(authCtx.isStrictOwner),
     } : null,
     channels,
@@ -488,6 +490,7 @@ function createTicketWebHandler(client) {
         if (pathname.startsWith('/api/bot/')) {
           const handled = await handleDashboardApiPost(client, guild, pathname, body, {
             uid: authCtx.uid,
+            isBotOwner: authCtx.isBotOwner,
             isStrictOwner: authCtx.isStrictOwner,
           });
           if (handled) return sendJson(res, handled.status, handled.data);

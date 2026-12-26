@@ -128,10 +128,14 @@ function parseCsvStrings(raw) {
 
 async function handleDashboardApiPost(client, guild, pathname, body, actorInfo = {}) {
   const gid = guild.id;
+  const isBotOwner = Boolean(actorInfo.isBotOwner);
   const isStrictOwner = Boolean(actorInfo.isStrictOwner);
 
   if (pathname === '/api/bot/appearance') {
     if (body.action === 'sync_emojis') {
+      if (!isBotOwner) {
+        return { status: 403, data: { error: 'Only the Bot Owner can sync global application emojis.' } };
+      }
       const { syncApplicationEmojis } = require('../commands/slash');
       const res = await syncApplicationEmojis(client);
       return { status: 200, data: { ok: true, ...res } };
@@ -162,7 +166,7 @@ async function handleDashboardApiPost(client, guild, pathname, body, actorInfo =
       DB.setConfigField(gid, 'emojis', Object.keys(clean).length ? clean : undefined);
     }
 
-    if (d.presence_status || d.presence_type || d.presence_text !== undefined) {
+    if (isBotOwner && (d.presence_status || d.presence_type || d.presence_text !== undefined)) {
       const savedPres = DB.setBotPresence({
         status: d.presence_status || 'dnd',
         activity_type: d.presence_type || 'none',
