@@ -1,10 +1,12 @@
 'use strict';
 
-const fs   = require('fs');
-const path = require('path');
+const fs     = require('fs');
+const path   = require('path');
+const crypto = require('crypto');
 
-const DATA_FILE = path.join(__dirname, 'data.json');
-const TMP_FILE  = DATA_FILE + '.tmp';
+const DATA_FILE       = path.join(__dirname, 'data.json');
+const TMP_FILE        = DATA_FILE + '.tmp';
+const TRANSCRIPTS_DIR = path.join(__dirname, 'data', 'transcripts');
 
 function emptyState() {
   return {
@@ -17,6 +19,8 @@ function emptyState() {
     voice_stats:    {},
     welcome_sent:   [],
     jailed_members: {},
+    tickets:        {},
+    web_secret:     null,
     bot_presence:   { status: 'dnd', activity_type: 'none', activity_text: '' },
     _nextId: { mod_appeals: 1 },
   };
@@ -91,6 +95,7 @@ function setConfigField(guildId, field, value) {
   if (value === undefined) delete state.guild_config[guildId][field];
   else state.guild_config[guildId][field] = value;
   save();
+  return state.guild_config[guildId];
 }
 
 // ── Channel Ignores ─────────────────────────────────────────────
@@ -494,6 +499,110 @@ function deleteJailedMember(guildId, userId) {
   return true;
 }
 
+// ── Web Secret & Tickets ────────────────────────────────────────
+function getWebSecret() {
+  if (process.env.WEB_SECRET && String(process.env.WEB_SECRET).trim().length >= 16) {
+    return String(process.env.WEB_SECRET).trim();
+  }
+  if (!state.web_secret || typeof state.web_secret !== 'string' || state.web_secret.length < 32) {
+    state.web_secret = crypto.randomBytes(32).toString('hex');
+    save();
+  }
+  return state.web_secret;
+}
+
+function regenerateWebSecret() {
+  state.web_secret = crypto.randomBytes(32).toString('hex');
+  save();
+  return state.web_secret;
+}
+
+function getBotWebUrl() {
+  return state.web_url || null;
+}
+
+function setBotWebUrl(url) {
+  if (!url) delete state.web_url;
+  else state.web_url = String(url).trim().replace(/\/+$/, '');
+  save();
+  return state.web_url || null;
+}
+
+function ensureTicketGuild(guildId) {
+  state.tickets ||= {};
+  if (!state.tickets[guildId]) {
+    state.tickets[guildId] = { nextNum: 1, items: {} };
+  }
+  state.tickets[guildId].items ||= {};
+  if (!Number.isFinite(state.tickets[guildId].nextNum) || state.tickets[guildId].nextNum < 1) {
+    state.tickets[guildId].nextNum = 1;
+  }
+  return state.tickets[guildId];
+}
+
+function nextTicketNum(guildId) {
+  const bucket = ensureTicketGuild(guildId);
+  const num = bucket.nextNum;
+  bucket.nextNum += 1;
+  save();
+  return num;
+}
+
+function upsertTicket(guildId, record) {
+  const bucket = ensureTicketGuild(guildId);
+  const id = String(record.id || record.num);
+  bucket.items[id] = { ...record, id, guild_id: guildId };
+  save();
+  return bucket.items[id];
+}
+
+function getTicket(guildId, ticketId) {
+  return state.tickets?.[guildId]?.items?.[String(ticketId)] || null;
+}
+
+function getTicketByChannel(guildId, channelId) {
+  const items = state.tickets?.[guildId]?.items;
+  if (!items || !channelId) return null;
+  return Object.values(items).find(t => t.channel_id === channelId) || null;
+}
+
+function getGuildTickets(guildId) {
+  const items = state.tickets?.[guildId]?.items;
+  if (!items) return [];
+  return Object.values(items).sort((a, b) => (Number(b.num) || 0) - (Number(a.num) || 0));
+}
+
+function deleteTicketRecord(guildId, ticketId) {
+  const items = state.tickets?.[guildId]?.items;
+  if (!items?.[String(ticketId)]) return false;
+  delete items[String(ticketId)];
+  save();
+  return true;
+}
+
+function getTranscriptPath(guildId, ticketId) {
+  const safeGuild = String(guildId).replace(/[^a-zA-Z0-9_-]/g, '');
+  const safeTicket = String(ticketId).replace(/[^a-zA-Z0-9_-]/g, '');
+  return path.join(TRANSCRIPTS_DIR, safeGuild, `${safeTicket}.json`);
+}
+
+function saveTranscriptFile(guildId, ticketId, data) {
+  const filePath = getTranscriptPath(guildId, ticketId);
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, JSON.stringify(data, null, 2));
+  return filePath;
+}
+
+function loadTranscriptFile(guildId, ticketId) {
+  const filePath = getTranscriptPath(guildId, ticketId);
+  if (!fs.existsSync(filePath)) return null;
+  try {
+    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  } catch (_) {
+    return null;
+  }
+}
+
 module.exports = {
   getConfig,
   setConfigField,
@@ -539,6 +648,18 @@ module.exports = {
   getGuildJailedMembers,
   setJailedMember,
   deleteJailedMember,
+  getWebSecret,
+  regenerateWebSecret,
+  getBotWebUrl,
+  setBotWebUrl,
+  nextTicketNum,
+  upsertTicket,
+  getTicket,
+  getTicketByChannel,
+  getGuildTickets,
+  deleteTicketRecord,
+  saveTranscriptFile,
+  loadTranscriptFile,
   flushSave,
   getDbSummary,
 };

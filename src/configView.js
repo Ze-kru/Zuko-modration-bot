@@ -138,14 +138,18 @@ function buildConfigSectionBody(guildId, tab, cfg) {
   const joinRoleLine = joinRoles.length
     ? `${joinRoles.map(id => `<@&${id}>`).join(' ')} *(${cfg.join_roles_include_bots ? 'humans + bots' : 'humans only'})*`
     : '*none*';
+  const tCfg = cfg.ticket_config || {};
+  const ticketPanels = Array.isArray(tCfg.panels) ? tCfg.panels.length : 0;
+  const ticketMultis = Array.isArray(tCfg.multipanels) ? tCfg.multipanels.length : 0;
 
   return {
-    subtitle: 'welcome, join roles, templates & access',
+    subtitle: 'welcome, join roles, tickets, templates & access',
     body:
       `${sp}   **welcome status**  ·  ${welcomeState}   |   **channel**  ·  ${welcomeCh}\n` +
       `${sp}   **welcome layout**  ·  \`${welcomeJson}\`   |   **ping role**  ·  ${welcomePing}\n` +
       `${sp}   **onboarding**  ·  \`${welcomeOnb}\`   |   **delete on leave**  ·  \`${welcomeDel}\`\n` +
-      `${sp}   **join role(s)**  ·  ${joinRoleLine}\n\n` +
+      `${sp}   **join role(s)**  ·  ${joinRoleLine}\n` +
+      `${sp}   **tickets**  ·  ${tCfg.enabled !== false ? onIcon : offIcon} \`${ticketPanels}\` panel(s) · \`${ticketMultis}\` multi-panel(s) *(/ticket dashboard)*\n\n` +
       `${sp}   **saved templates**  ·  \`${templates}\`\n` +
       `${sp}   **command access rules**  ·  \`${accessCount}\`\n\n` +
       `**ignored channels**\n${igLines}`,

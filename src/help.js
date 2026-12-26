@@ -36,6 +36,18 @@ const HELP_CATEGORIES = [
     ],
   },
   {
+    id: 'tickets',
+    label: 'tickets',
+    emojiKey: 'modMail',
+    commands: [
+      { name: `/ticket dashboard  ·  /ticket quicksetup`, desc: 'open the web customizer (panels, forms, transcripts) or auto-create a support panel' },
+      { name: `/new [panel]  ·  /ticket panel send|list`, desc: 'open a ticket or post a panel card in a channel' },
+      { name: `/ticket claim|unclaim  ·  /ticket close|requestclose`, desc: 'claim a ticket, close with transcript + DM rating, or ask opener to confirm' },
+      { name: `/ticket reopen · delete · add · remove · rename · move · priority`, desc: 'full staff controls inside ticket channels & threads' },
+      { name: `/ticket transcript  ·  ${PREFIX}close · ${PREFIX}claim`, desc: 'generate HTML + web transcripts anytime' },
+    ],
+  },
+  {
     id: 'templates',
     label: 'say & templates',
     emojiKey: 'scroll',

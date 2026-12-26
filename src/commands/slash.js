@@ -38,6 +38,9 @@ const {
   handleFakePermSlash, getFakePermAutocompleteChoices, hasFakePermission,
 } = require('../features/fakePerms');
 const {
+  handleTicketSlash, handleTicketButton, handleTicketSelect, handleTicketModal, handleTicketAutocomplete,
+} = require('../features/tickets');
+const {
   buildMessageScanProgressPanel, handleMessageScanButton, scanGuildMessageHistory, requestStopMessageScan,
 } = require('../features/messages');
 const {
@@ -351,6 +354,7 @@ function buildSlashCommands(cfg = null) {
     .addStringOption(o => o.setName('category').setDescription('Jump to category').addChoices(
       { name: 'Moderation', value: 'moderation' },
       { name: 'Channels & Roles', value: 'channels' },
+      { name: 'Tickets & Web', value: 'tickets' },
       { name: 'Say & Templates', value: 'templates' },
       { name: 'Setup', value: 'setup' },
     ));
@@ -660,8 +664,96 @@ function buildSlashCommands(cfg = null) {
       .setDescription('List all available fake permission keys and what they unlock')
     );
 
+  const ticketCmd = new SlashCommandBuilder()
+    .setName('ticket')
+    .setDescription('Zuko Ticket System & Dedicated Web Customizer')
+    .addSubcommand(s => s
+      .setName('dashboard')
+      .setDescription('Get your authenticated link to the Zuko Ticket Web Customizer (Admin+)')
+      .addBooleanOption(o => o.setName('regenerate').setDescription('Invalidate old dashboard links & issue a fresh token'))
+    )
+    .addSubcommand(s => s
+      .setName('set-url')
+      .setDescription('Set your Bot-Hosting public domain URL for the dashboard & transcripts (Admin+)')
+      .addStringOption(o => o.setName('url').setDescription('Public HTTPS URL (e.g. https://your-bot.apps.bot-hosting.cloud)'))
+      .addBooleanOption(o => o.setName('clear').setDescription('Clear the saved public URL'))
+    )
+    .addSubcommand(s => s
+      .setName('quicksetup')
+      .setDescription('Create a default Tickets category & Support panel and post it here (Admin+)')
+    )
+    .addSubcommand(s => s
+      .setName('open')
+      .setDescription('Open a new ticket from a configured panel')
+      .addStringOption(o => o.setName('panel').setDescription('Ticket panel').setAutocomplete(true))
+    )
+    .addSubcommand(s => s.setName('claim').setDescription('Claim the current ticket (Support Staff)'))
+    .addSubcommand(s => s.setName('unclaim').setDescription('Unclaim the current ticket (Support Staff)'))
+    .addSubcommand(s => s
+      .setName('close')
+      .setDescription('Close this ticket & generate transcript')
+      .addStringOption(o => o.setName('reason').setDescription('Reason for closing'))
+    )
+    .addSubcommand(s => s
+      .setName('requestclose')
+      .setDescription('Ask the ticket creator to confirm closing')
+      .addStringOption(o => o.setName('reason').setDescription('Reason for close request'))
+      .addIntegerOption(o => o.setName('auto_hours').setDescription('Auto-close after N hours if unanswered').setMinValue(1).setMaxValue(168))
+    )
+    .addSubcommand(s => s.setName('reopen').setDescription('Reopen a closed ticket (Support Staff)'))
+    .addSubcommand(s => s.setName('delete').setDescription('Delete this ticket channel/thread (Support Staff)'))
+    .addSubcommand(s => s
+      .setName('add')
+      .setDescription('Add a user or role to this ticket')
+      .addUserOption(o => o.setName('user').setDescription('User to add'))
+      .addRoleOption(o => o.setName('role').setDescription('Role to add'))
+    )
+    .addSubcommand(s => s
+      .setName('remove')
+      .setDescription('Remove a user or role from this ticket')
+      .addUserOption(o => o.setName('user').setDescription('User to remove'))
+      .addRoleOption(o => o.setName('role').setDescription('Role to remove'))
+    )
+    .addSubcommand(s => s
+      .setName('rename')
+      .setDescription('Rename the current ticket channel/thread')
+      .addStringOption(o => o.setName('name').setDescription('New ticket name').setRequired(true).setMaxLength(90))
+    )
+    .addSubcommand(s => s
+      .setName('move')
+      .setDescription('Move this ticket channel to another category')
+      .addChannelOption(o => o.setName('category').setDescription('Target category').addChannelTypes(ChannelType.GuildCategory).setRequired(true))
+    )
+    .addSubcommand(s => s
+      .setName('priority')
+      .setDescription('Set priority tag on this ticket')
+      .addStringOption(o => o.setName('level').setDescription('Priority level').setRequired(true).addChoices(
+        { name: 'Low', value: 'low' },
+        { name: 'Normal', value: 'normal' },
+        { name: 'High', value: 'high' },
+        { name: 'Urgent', value: 'urgent' },
+      ))
+    )
+    .addSubcommand(s => s.setName('transcript').setDescription('Generate & download a transcript of this ticket'))
+    .addSubcommandGroup(g => g
+      .setName('panel')
+      .setDescription('Manage & post ticket panels')
+      .addSubcommand(s => s
+        .setName('send')
+        .setDescription('Post or update a configured ticket panel in a channel')
+        .addStringOption(o => o.setName('panel').setDescription('Panel to post').setRequired(true).setAutocomplete(true))
+        .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
+      )
+      .addSubcommand(s => s.setName('list').setDescription('List all configured ticket panels'))
+    );
+
+  const newTicketCmd = new SlashCommandBuilder()
+    .setName('new')
+    .setDescription('Open a new support ticket')
+    .addStringOption(o => o.setName('panel').setDescription('Choose a ticket category').setAutocomplete(true));
+
   const list = [
-    help, setup, filterCmd, fakePermCmd, say, template, whois,
+    help, setup, ticketCmd, newTicketCmd, filterCmd, fakePermCmd, say, template, whois,
     ...(levelEnabled ? [levelCmd] : []),
     messageScan, ignore, accessCmd,
     ...buildModSlashCommands(),
@@ -1164,6 +1256,7 @@ async function handleSetupSlash(interaction) {
 async function handleSlashInteraction(client, interaction) {
   if (interaction.isAutocomplete()) {
     if (interaction.commandName === 'template' && handleTemplateAutocomplete(interaction)) return;
+    if (handleTicketAutocomplete(interaction)) return;
     const focused = interaction.options.getFocused(true);
     if (interaction.commandName === 'access' && focused?.name === 'command') {
       const q = String(focused.value || '').toLowerCase();
@@ -1196,13 +1289,20 @@ async function handleSlashInteraction(client, interaction) {
   }
 
   if (interaction.isModalSubmit()) {
+    if (await handleTicketModal(interaction)) return;
     if (interaction.customId === 'welcome:modal:json') return handleWelcomeModalSubmit(interaction);
     if (interaction.customId?.startsWith('tpl:modal:')) return handleTemplateModalSubmit(interaction);
     if (interaction.customId?.startsWith('mod_app:')) return handleModAppealInteraction(client, interaction);
     return;
   }
 
+  if (interaction.isStringSelectMenu()) {
+    if (await handleTicketSelect(interaction)) return;
+    return;
+  }
+
   if (interaction.isButton()) {
+    if (await handleTicketButton(interaction)) return;
     if (interaction.customId === 'welcome_ping' || interaction.customId === 'p_364463715065532423') {
       return handleWelcomeQuickPingButton(interaction);
     }
@@ -1226,6 +1326,8 @@ async function handleSlashInteraction(client, interaction) {
   logInfo('CMD', `${interaction.user?.tag || interaction.user?.id} ran /${cmdLabel} in #${interaction.channel?.name || interaction.channelId} (${interaction.guild.name})`);
 
   if (await handleModSlash(client, interaction)) return;
+
+  if (await handleTicketSlash(interaction)) return;
 
   if (cmd === 'help') {
     if (!hasCommandAccess(interaction.member, cfg, 'help')) {

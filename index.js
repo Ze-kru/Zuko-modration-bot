@@ -15,6 +15,10 @@ const {
 const { handleMemberJoinAntiRaid } = require('./src/features/antiRaid');
 const { processAutoFilterMessage } = require('./src/features/filters');
 const {
+  startTicketSweeper, handleTicketMemberRemove, touchTicketActivity,
+} = require('./src/features/tickets');
+const { startTicketWebServer, stopTicketWebServer } = require('./src/features/ticketWeb');
+const {
   handleGuildMemberAdd, handleGuildMemberUpdate, handleGuildMemberRemove,
   applyJoinRoles, handleJoinRoleMemberUpdate,
 } = require('./src/features/welcome');
@@ -72,6 +76,7 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, () => {
     logInfo('SHUTDOWN', `Received ${sig} — flushing database and closing Discord client...`);
     try { DB.flushSave(); } catch (_) {}
+    stopTicketWebServer().catch(() => {});
     try { client.destroy(); } catch (_) {}
     process.exit(0);
   });
@@ -97,6 +102,8 @@ client.once(Events.ClientReady, async () => {
   );
   startModSweeper(client);
   startVoiceLevelTicker(client);
+  startTicketSweeper(client);
+  startTicketWebServer(client).catch(err => logError('WEB', 'Web server failed to start', err));
   DB.pruneWelcomeSent();
 
   const pres = applyBotPresence(client, DB.getBotPresence());
@@ -131,6 +138,7 @@ client.on('guildMemberUpdate', (oldMember, newMember) => {
 
 client.on('guildMemberRemove', (member) => {
   handleGuildMemberRemove(member).catch(err => console.error('[Welcome] remove error:', err.message));
+  handleTicketMemberRemove(member).catch(() => {});
   logMemberLeave(member).catch(() => {});
   recordAntiNukeEvent(member.guild, {
     kind: 'masskick',
@@ -285,6 +293,7 @@ client.on('messageCreate', async (message) => {
   }
 
   if (!message.system && !message.author?.bot && message.author?.id) {
+    touchTicketActivity(message);
     recordLiveUserMessage(gid, message.author.id, message.createdTimestamp || Date.now());
     void processLevelMessage(client, message, cfg).catch(err =>
       console.error('[Leveling] message error:', err.message)

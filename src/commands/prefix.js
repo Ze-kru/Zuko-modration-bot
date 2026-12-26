@@ -23,6 +23,7 @@ const {
 const { handleAntiRaidPrefix } = require('../features/antiRaid');
 const { handleFilterPrefix } = require('../features/filters');
 const { handleFakePermPrefix } = require('../features/fakePerms');
+const { handleTicketPrefix } = require('../features/tickets');
 
 function parseTargetArgId(arg) {
   const m = String(arg || '').trim().match(/^<@!?(\d{17,20})>$/) || String(arg || '').trim().match(/^(\d{17,20})$/);
@@ -44,6 +45,10 @@ async function handlePrefixCommand(client, message, cfg, overrideText = null) {
   const cross = getEmoji(cfg, 'cross');
   const triggerLabel = overrideText !== null ? `@${BOT_NAME} ${command}` : `${PREFIX}${command}`;
   logInfo('PREFIX', `${message.author?.tag || message.author?.id} ran ${triggerLabel} in #${message.channel?.name || message.channelId} (${message.guild.name})`);
+
+  if (await handleTicketPrefix(message, command, args, cfg)) {
+    return;
+  }
 
   if (command === 'help') {
     if (!hasCommandAccess(message.member, cfg, 'help')) {
