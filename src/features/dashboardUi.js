@@ -943,13 +943,11 @@ function renderTicketPanels() {
     + '<div class="row2"><div class="field"><label>Panel Name</label><input id="pf_name" type="text" value="' + h(p.name) + '" oninput="updatePanelPreview()"></div>'
     + '<div class="field"><label>Panel ID</label><input id="pf_id" type="text" value="' + h(p.id) + '" readonly style="opacity:.7"></div></div>'
     + '<div class="field"><label>Short Description</label><input id="pf_desc" type="text" value="' + h(p.description) + '"></div>'
-    + '<div class="row3"><div class="field"><label>Mode</label><select id="pf_mode"><option value="channel"' + (p.mode==='channel'?' selected':'') + '>Private Channel</option><option value="thread"' + (p.mode==='thread'?' selected':'') + '>Private Thread</option></select></div>'
-    + '<div class="field"><label>Channel Naming Format</label><input id="pf_naming" type="text" value="' + h(p.naming_format) + '"><div class="vars-help"><span>{padded_count}</span><span>{username}</span><span>{panel}</span></div></div>'
+    + '<div class="row2"><div class="field"><label>Channel Naming Format</label><input id="pf_naming" type="text" value="' + h(p.naming_format) + '"><div class="vars-help"><span>{padded_count}</span><span>{username}</span><span>{panel}</span></div></div>'
     + '<div class="field"><label>Max Open / User</label><input id="pf_maxopen" type="number" min="1" max="10" value="' + h(p.max_open_per_user) + '"></div></div>'
     + '<div class="row3"><div class="field"><label>Open Category</label>' + catSelect('pf_cat', p.category_id, 'None') + '</div>'
     + '<div class="field"><label>Overflow Category</label>' + catSelect('pf_ocat', p.overflow_category_id, 'None') + '</div>'
     + '<div class="field"><label>Closed Category</label>' + catSelect('pf_ccat', p.closed_category_id, 'Use Global') + '</div></div>'
-    + '<div class="field"><label>Thread Parent Channel</label>' + chSelect('pf_threadch', p.thread_parent_channel_id, 'Same channel as panel') + '</div>'
     + '<h3>Panel Card &amp; Button</h3>'
     + '<div class="row3"><div class="field"><label>Button Label</label><input id="pf_blabel" type="text" value="' + h(p.button_label) + '" oninput="updatePanelPreview()"></div>'
     + '<div class="field"><label>Button Style</label><select id="pf_bstyle" onchange="updatePanelPreview()"><option value="Secondary"' + (p.button_style==='Secondary'?' selected':'') + '>Secondary</option><option value="Primary"' + (p.button_style==='Primary'?' selected':'') + '>Primary</option><option value="Success"' + (p.button_style==='Success'?' selected':'') + '>Success</option><option value="Danger"' + (p.button_style==='Danger'?' selected':'') + '>Danger</option></select></div>'
@@ -1123,13 +1121,13 @@ function collectPanelForm() {
     ...p,
     name: document.getElementById('pf_name').value,
     description: document.getElementById('pf_desc').value,
-    mode: document.getElementById('pf_mode').value,
+    mode: 'channel',
     naming_format: document.getElementById('pf_naming').value,
     max_open_per_user: Number(document.getElementById('pf_maxopen').value) || 1,
     category_id: document.getElementById('pf_cat').value || null,
     overflow_category_id: document.getElementById('pf_ocat').value || null,
     closed_category_id: document.getElementById('pf_ccat').value || null,
-    thread_parent_channel_id: document.getElementById('pf_threadch').value || null,
+    thread_parent_channel_id: null,
     button_label: document.getElementById('pf_blabel').value,
     button_style: document.getElementById('pf_bstyle').value,
     emoji: document.getElementById('pf_emoji').value,

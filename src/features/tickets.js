@@ -121,7 +121,7 @@ function normalizePanel(raw = {}) {
     emoji: String(raw.emoji || '').trim(),
     button_label: String(raw.button_label || raw.name || 'Open Ticket').slice(0, 80),
     button_style: ['Primary', 'Secondary', 'Success', 'Danger'].includes(raw.button_style) ? raw.button_style : 'Secondary',
-    mode: raw.mode === 'thread' ? 'thread' : 'channel',
+    mode: 'channel',
     support_role_ids: Array.isArray(raw.support_role_ids) ? raw.support_role_ids.filter(Boolean) : [],
     ping_role_ids: Array.isArray(raw.ping_role_ids) ? raw.ping_role_ids.filter(Boolean) : [],
     required_role_ids: Array.isArray(raw.required_role_ids) ? raw.required_role_ids.filter(Boolean) : [],
@@ -558,58 +558,33 @@ async function openTicketFromPanel(guild, member, panel, answers = [], { sourceC
     guildCfg?.mod_admin_role_id,
   ].filter(Boolean))].filter(rid => guild.roles.cache.has(rid));
 
-  let createdChannel = null;
-  const isThread = panel.mode === 'thread';
-
-  if (isThread) {
-    const parentCh = (panel.thread_parent_channel_id && guild.channels.cache.get(panel.thread_parent_channel_id))
-      || sourceChannel
-      || (panel.posted_channel_id && guild.channels.cache.get(panel.posted_channel_id));
-    if (!parentCh?.threads?.create) {
-      return { ok: false, error: `${cross}   thread ticket mode needs a valid text parent channel.` };
-    }
-    createdChannel = await parentCh.threads.create({
-      name: chName,
-      type: ChannelType.PrivateThread,
-      invitable: false,
-      reason: `Ticket #${num} opened by ${member.user.tag}`,
-    }).catch(err => {
-      logError('TICKET', `Failed creating private thread`, err);
-      return null;
+  const parentCatId = resolveOpenCategoryId(guild, panel);
+  const botId = guild.client.user.id;
+  const overwrites = [
+    { id: guild.id, deny: [P.ViewChannel] },
+    { id: member.id, allow: [P.ViewChannel, P.SendMessages, P.ReadMessageHistory, P.AttachFiles, P.EmbedLinks] },
+    { id: botId, allow: [P.ViewChannel, P.SendMessages, P.ManageChannels, P.ManageMessages, P.ReadMessageHistory, P.AttachFiles, P.EmbedLinks] },
+  ];
+  for (const rid of supportRoleIds) {
+    overwrites.push({
+      id: rid,
+      allow: [P.ViewChannel, P.SendMessages, P.ReadMessageHistory, P.AttachFiles, P.EmbedLinks],
     });
-    if (!createdChannel) {
-      return { ok: false, error: `${cross}   failed creating private ticket thread (check Zuko permissions).` };
-    }
-    await createdChannel.members.add(member.id).catch(() => {});
-  } else {
-    const parentCatId = resolveOpenCategoryId(guild, panel);
-    const botId = guild.client.user.id;
-    const overwrites = [
-      { id: guild.id, deny: [P.ViewChannel] },
-      { id: member.id, allow: [P.ViewChannel, P.SendMessages, P.ReadMessageHistory, P.AttachFiles, P.EmbedLinks] },
-      { id: botId, allow: [P.ViewChannel, P.SendMessages, P.ManageChannels, P.ManageMessages, P.ReadMessageHistory, P.AttachFiles, P.EmbedLinks] },
-    ];
-    for (const rid of supportRoleIds) {
-      overwrites.push({
-        id: rid,
-        allow: [P.ViewChannel, P.SendMessages, P.ReadMessageHistory, P.AttachFiles, P.EmbedLinks],
-      });
-    }
+  }
 
-    createdChannel = await guild.channels.create({
-      name: chName,
-      type: ChannelType.GuildText,
-      ...(parentCatId ? { parent: parentCatId } : {}),
-      topic: `Zuko Ticket #${String(num).padStart(4, '0')} | Owner: ${member.user.tag} (${member.id}) | Panel: ${panel.name}`,
-      permissionOverwrites: overwrites,
-      reason: `Ticket #${num} opened by ${member.user.tag}`,
-    }).catch(err => {
-      logError('TICKET', `Failed creating ticket channel`, err);
-      return null;
-    });
-    if (!createdChannel) {
-      return { ok: false, error: `${cross}   failed creating ticket channel (check Manage Channels permission or category capacity).` };
-    }
+  const createdChannel = await guild.channels.create({
+    name: chName,
+    type: ChannelType.GuildText,
+    ...(parentCatId ? { parent: parentCatId } : {}),
+    topic: `Zuko Ticket #${String(num).padStart(4, '0')} | Owner: ${member.user.tag} (${member.id}) | Panel: ${panel.name}`,
+    permissionOverwrites: overwrites,
+    reason: `Ticket #${num} opened by ${member.user.tag}`,
+  }).catch(err => {
+    logError('TICKET', `Failed creating ticket channel`, err);
+    return null;
+  });
+  if (!createdChannel) {
+    return { ok: false, error: `${cross}   failed creating ticket channel (check Manage Channels permission or category capacity).` };
   }
 
   const now = Date.now();
@@ -618,9 +593,9 @@ async function openTicketFromPanel(guild, member, panel, answers = [], { sourceC
     num,
     panel_id: panel.id,
     panel_name: panel.name,
-    mode: isThread ? 'thread' : 'channel',
+    mode: 'channel',
     channel_id: createdChannel.id,
-    parent_channel_id: isThread ? createdChannel.parentId : null,
+    parent_channel_id: null,
     user_id: member.id,
     user_tag: member.user.tag,
     added_users: [],
@@ -651,8 +626,8 @@ async function openTicketFromPanel(guild, member, panel, answers = [], { sourceC
       content: pingList.join(' '),
       allowedMentions: { users: [member.id], roles: panel.ping_role_ids || [] },
     }).catch(() => null);
-    if (pingMsg && !isThread) {
-      // Keep ping clean without clutter if desired; short delay or keep? Deleting pings after 1.5s keeps channel spotless like Bleed/Tickety while still firing notifications!
+    if (pingMsg) {
+      // Keep ping clean without clutter; short delay keeps channel spotless while firing notifications!
       const t = setTimeout(() => pingMsg.delete().catch(() => {}), 1500);
       if (typeof t.unref === 'function') t.unref();
     }
