@@ -943,11 +943,13 @@ function renderTicketPanels() {
     + '<div class="row2"><div class="field"><label>Panel Name</label><input id="pf_name" type="text" value="' + h(p.name) + '" oninput="updatePanelPreview()"></div>'
     + '<div class="field"><label>Panel ID</label><input id="pf_id" type="text" value="' + h(p.id) + '" readonly style="opacity:.7"></div></div>'
     + '<div class="field"><label>Short Description</label><input id="pf_desc" type="text" value="' + h(p.description) + '"></div>'
-    + '<div class="row2"><div class="field"><label>Channel Naming Format</label><input id="pf_naming" type="text" value="' + h(p.naming_format) + '"><div class="vars-help"><span>{padded_count}</span><span>{username}</span><span>{panel}</span></div></div>'
+    + '<div class="row3"><div class="field"><label>Mode</label><select id="pf_mode"><option value="channel"' + (p.mode==='channel'?' selected':'') + '>Private Channel</option><option value="thread"' + (p.mode==='thread'?' selected':'') + '>Private Thread</option></select></div>'
+    + '<div class="field"><label>Channel Naming Format</label><input id="pf_naming" type="text" value="' + h(p.naming_format) + '"><div class="vars-help"><span>{padded_count}</span><span>{username}</span><span>{panel}</span></div></div>'
     + '<div class="field"><label>Max Open / User</label><input id="pf_maxopen" type="number" min="1" max="10" value="' + h(p.max_open_per_user) + '"></div></div>'
     + '<div class="row3"><div class="field"><label>Open Category</label>' + catSelect('pf_cat', p.category_id, 'None') + '</div>'
     + '<div class="field"><label>Overflow Category</label>' + catSelect('pf_ocat', p.overflow_category_id, 'None') + '</div>'
     + '<div class="field"><label>Closed Category</label>' + catSelect('pf_ccat', p.closed_category_id, 'Use Global') + '</div></div>'
+    + '<div class="field"><label>Thread Parent Channel (if mode = Private Thread)</label>' + chSelect('pf_threadch', p.thread_parent_channel_id, 'Same channel as panel') + '</div>'
     + '<h3>Panel Card &amp; Button</h3>'
     + '<div class="row3"><div class="field"><label>Button Label</label><input id="pf_blabel" type="text" value="' + h(p.button_label) + '" oninput="updatePanelPreview()"></div>'
     + '<div class="field"><label>Button Style</label><select id="pf_bstyle" onchange="updatePanelPreview()"><option value="Secondary"' + (p.button_style==='Secondary'?' selected':'') + '>Secondary</option><option value="Primary"' + (p.button_style==='Primary'?' selected':'') + '>Primary</option><option value="Success"' + (p.button_style==='Success'?' selected':'') + '>Success</option><option value="Danger"' + (p.button_style==='Danger'?' selected':'') + '>Danger</option></select></div>'
@@ -968,6 +970,18 @@ function renderTicketPanels() {
     + '<div class="field"><label>Required Roles (user needs at least 1; empty = everyone)</label>' + rolePills(p.required_role_ids, 'pills_req') + '</div>'
     + '<div class="field"><label>Blacklisted Roles</label>' + rolePills(p.blacklisted_role_ids, 'pills_bl') + '</div>'
     + '<div class="toggle-row"><span>Ping Ticket Creator Inside Ticket</span><input id="pf_pingcreator" type="checkbox"' + (p.ping_creator!==false?' checked':'') + '></div>'
+    + '<h3>Ticket Creator Channel Permissions</h3>'
+    + '<div class="row2">'
+    + '<div class="toggle-row"><span>Send Messages</span><input id="cp_send_messages" type="checkbox"' + (p.creator_permissions?.send_messages!==false?' checked':'') + '></div>'
+    + '<div class="toggle-row"><span>Read Message History</span><input id="cp_read_message_history" type="checkbox"' + (p.creator_permissions?.read_message_history!==false?' checked':'') + '></div>'
+    + '<div class="toggle-row"><span>Attach Files</span><input id="cp_attach_files" type="checkbox"' + (p.creator_permissions?.attach_files!==false?' checked':'') + '></div>'
+    + '<div class="toggle-row"><span>Embed Links</span><input id="cp_embed_links" type="checkbox"' + (p.creator_permissions?.embed_links!==false?' checked':'') + '></div>'
+    + '<div class="toggle-row"><span>Use External Emojis</span><input id="cp_use_external_emojis" type="checkbox"' + (p.creator_permissions?.use_external_emojis!==false?' checked':'') + '></div>'
+    + '<div class="toggle-row"><span>Use External Stickers</span><input id="cp_use_external_stickers" type="checkbox"' + (p.creator_permissions?.use_external_stickers!==false?' checked':'') + '></div>'
+    + '<div class="toggle-row"><span>Add Reactions</span><input id="cp_add_reactions" type="checkbox"' + (p.creator_permissions?.add_reactions!==false?' checked':'') + '></div>'
+    + '<div class="toggle-row"><span>Manage Messages</span><input id="cp_manage_messages" type="checkbox"' + (p.creator_permissions?.manage_messages?' checked':'') + '></div>'
+    + '<div class="toggle-row"><span>Mention Everyone</span><input id="cp_mention_everyone" type="checkbox"' + (p.creator_permissions?.mention_everyone?' checked':'') + '></div>'
+    + '</div>'
     + '<div style="display:flex;justify-content:space-between;align-items:center;margin:14px 0 8px"><h3 style="margin:0">Form Questions (' + (p.form_questions?.length||0) + '/5)</h3>'
     + ((p.form_questions?.length||0)<5 ? '<button class="btn" onclick="addFormQuestion()">+ Add Question</button>' : '') + '</div>'
     + (qHtml || '<p class="sub">No modal questions — ticket opens on 1 click.</p>')
@@ -1121,13 +1135,13 @@ function collectPanelForm() {
     ...p,
     name: document.getElementById('pf_name').value,
     description: document.getElementById('pf_desc').value,
-    mode: 'channel',
+    mode: document.getElementById('pf_mode').value,
     naming_format: document.getElementById('pf_naming').value,
     max_open_per_user: Number(document.getElementById('pf_maxopen').value) || 1,
     category_id: document.getElementById('pf_cat').value || null,
     overflow_category_id: document.getElementById('pf_ocat').value || null,
     closed_category_id: document.getElementById('pf_ccat').value || null,
-    thread_parent_channel_id: null,
+    thread_parent_channel_id: document.getElementById('pf_threadch').value || null,
     button_label: document.getElementById('pf_blabel').value,
     button_style: document.getElementById('pf_bstyle').value,
     emoji: document.getElementById('pf_emoji').value,
@@ -1145,6 +1159,17 @@ function collectPanelForm() {
     required_role_ids: readPills('pills_req'),
     blacklisted_role_ids: readPills('pills_bl'),
     ping_creator: document.getElementById('pf_pingcreator').checked,
+    creator_permissions: {
+      send_messages: document.getElementById('cp_send_messages').checked,
+      read_message_history: document.getElementById('cp_read_message_history').checked,
+      attach_files: document.getElementById('cp_attach_files').checked,
+      embed_links: document.getElementById('cp_embed_links').checked,
+      use_external_emojis: document.getElementById('cp_use_external_emojis').checked,
+      use_external_stickers: document.getElementById('cp_use_external_stickers').checked,
+      add_reactions: document.getElementById('cp_add_reactions').checked,
+      manage_messages: document.getElementById('cp_manage_messages').checked,
+      mention_everyone: document.getElementById('cp_mention_everyone').checked,
+    },
     form_questions: qs,
   };
 }
