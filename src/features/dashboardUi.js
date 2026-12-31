@@ -652,10 +652,20 @@ function renderLogs() {
     + '<div class="card"><h3>Log Exemptions</h3>'
     + '<div class="field"><label>Ignored Roles in Audit Logs</label>' + rolePills(l.logs_ignored_role_ids, 'lg_roles_ig') + '</div>'
     + '<div class="field"><label>Ignored User IDs (comma separated)</label><input id="lg_users_ig" type="text" value="' + h((l.logs_ignored_user_ids||[]).join(', ')) + '"></div>'
+    + '<div class="toggle-row"><div><span>Default for Ignored Users: Log Mod Actions</span><small>When enabled, warn/ban/mute performed by ignored users still shows in Action Logs unless overridden below</small></div><input id="lg_users_show_mod" type="checkbox"' + (l.logs_ignored_users_show_mod_actions?' checked':'') + '></div>'
+    + ((l.logs_ignored_users_meta||[]).length
+        ? '<div class="field" style="margin-top:10px"><label>Per-User Action Log Setting (warn / ban / mute)</label>'
+          + (l.logs_ignored_users_meta||[]).map(u => '<div class="toggle-row"><div><span>' + h(u.tag) + '</span><small><code>' + h(u.id) + '</code> — show their moderator actions in Action Logs</small></div><input class="lg-u-mod" data-uid="' + h(u.id) + '" type="checkbox"' + (u.show_mod_actions?' checked':'') + '></div>').join('')
+          + '</div>'
+        : '')
     + '<button class="btn primary" onclick="saveLogs()">Save Log Exemptions</button></div></div>';
 }
 async function saveLogs() {
   try {
+    const userModMap = {};
+    document.querySelectorAll('.lg-u-mod').forEach(el => {
+      if (el.dataset.uid) userModMap[el.dataset.uid] = Boolean(el.checked);
+    });
     await apiPost('/api/bot/logs', {
       data: {
         logs_actions_channel_id: document.getElementById('lg_actions').value || null,
@@ -666,6 +676,8 @@ async function saveLogs() {
         logs_voice_channel_id: document.getElementById('lg_voice').value || null,
         logs_ignored_role_ids: readPills('lg_roles_ig'),
         logs_ignored_user_ids: document.getElementById('lg_users_ig').value,
+        logs_ignored_users_show_mod_actions: document.getElementById('lg_users_show_mod').checked,
+        logs_ignored_user_mod_map: userModMap,
       }
     });
     await refreshData();

@@ -170,7 +170,7 @@ function attachModAndLogSetupGroups(setupBuilder) {
       )
       .addSubcommand(s => s
         .setName('ignore-user')
-        .setDescription('Ignore user in logs')
+        .setDescription('Ignore user in logs (with option for moderator action logs)')
         .addStringOption(o => o.setName('action').setDescription('Action').setRequired(true).addChoices(
           { name: 'Add', value: 'add' },
           { name: 'Remove', value: 'remove' },
@@ -178,6 +178,7 @@ function attachModAndLogSetupGroups(setupBuilder) {
           { name: 'Clear', value: 'clear' },
         ))
         .addUserOption(o => o.setName('user').setDescription('User'))
+        .addBooleanOption(o => o.setName('show_mod_actions').setDescription('Still log their moderator actions (warn, ban, mute) in action logs? (default: False)'))
       )
     )
     .addSubcommand(s => s
@@ -431,14 +432,23 @@ async function handleSetupModAndLogsSlash(interaction, group, sub) {
       const kindLabel = isRole ? 'role' : 'user';
 
       if (action === 'list') {
+        const modMap = cfg?.logs_ignored_user_mod_map || {};
+        const fallbackShow = Boolean(cfg?.logs_ignored_users_show_mod_actions);
+        const listBody = isRole
+          ? current.map(fmtMention).join(' ')
+          : current.map(id => {
+              const showMod = typeof modMap[id] === 'boolean' ? modMap[id] : fallbackShow;
+              return `▸ ${fmtMention(id)}  ·  mod actions: **${showMod ? 'shown' : 'hidden'}**`;
+            }).join('\n');
         return replyV2(interaction, v2Notice(
           current.length
-            ? `${getEmoji(cfg, 'modInfo')}   **log-ignored ${kindLabel}s (${current.length})**  ·  ${current.map(fmtMention).join(' ')}`
+            ? `${getEmoji(cfg, 'modInfo')}   **log-ignored ${kindLabel}s (${current.length})**\n${listBody}`
             : `${getEmoji(cfg, 'modInfo')}   no log-ignored ${kindLabel}s configured.`
         ), { ephemeral: true, allowedMentions: { parse: [] } });
       }
       if (action === 'clear') {
         DB.setConfigField(gid, field, []);
+        if (!isRole) DB.setConfigField(gid, 'logs_ignored_user_mod_map', {});
         return replyV2(interaction, v2Notice(`${check}   cleared all log-ignored ${kindLabel}s.`));
       }
 
@@ -450,15 +460,36 @@ async function handleSetupModAndLogsSlash(interaction, group, sub) {
           return replyV2(interaction, v2Notice(`${warn}   ${fmtMention(target.id)} is not currently ignored in logs.`), { ephemeral: true, allowedMentions: { parse: [] } });
         }
         DB.setConfigField(gid, field, current.filter(id => id !== target.id));
+        if (!isRole && cfg?.logs_ignored_user_mod_map?.[target.id] !== undefined) {
+          const nextMap = { ...cfg.logs_ignored_user_mod_map };
+          delete nextMap[target.id];
+          DB.setConfigField(gid, 'logs_ignored_user_mod_map', nextMap);
+        }
         return replyV2(interaction, v2Notice(`${check}   removed ${fmtMention(target.id)} from log ignores.`), { allowedMentions: { parse: [] } });
       }
       if (isRole && target.id === gid) {
         return replyV2(interaction, v2Notice(`${cross}   cannot ignore \`@everyone\` in logs.`), { ephemeral: true });
       }
+      const showModOpt = !isRole ? interaction.options.getBoolean('show_mod_actions') : null;
       if (current.includes(target.id)) {
+        if (!isRole && showModOpt !== null) {
+          const nextMap = { ...(cfg?.logs_ignored_user_mod_map || {}), [target.id]: showModOpt };
+          DB.setConfigField(gid, 'logs_ignored_user_mod_map', nextMap);
+          return replyV2(interaction, v2Notice(
+            `${check}   updated ${fmtMention(target.id)}  ·  mod actions (warn/ban/mute) in action logs: **${showModOpt ? 'shown' : 'hidden'}**.`
+          ), { allowedMentions: { parse: [] } });
+        }
         return replyV2(interaction, v2Notice(`${warn}   ${fmtMention(target.id)} is already ignored in logs.`), { ephemeral: true, allowedMentions: { parse: [] } });
       }
       DB.setConfigField(gid, field, [...current, target.id]);
+      if (!isRole) {
+        const effectiveShow = showModOpt !== null ? showModOpt : Boolean(cfg?.logs_ignored_users_show_mod_actions);
+        const nextMap = { ...(cfg?.logs_ignored_user_mod_map || {}), [target.id]: effectiveShow };
+        DB.setConfigField(gid, 'logs_ignored_user_mod_map', nextMap);
+        return replyV2(interaction, v2Notice(
+          `${check}   added ${fmtMention(target.id)} to log ignores  ·  mod actions (warn/ban/mute) in action logs: **${effectiveShow ? 'shown' : 'hidden'}**.`
+        ), { allowedMentions: { parse: [] } });
+      }
       return replyV2(interaction, v2Notice(`${check}   added ${fmtMention(target.id)} to log ignores.`), { allowedMentions: { parse: [] } });
     }
 

@@ -86,6 +86,18 @@ function buildFullBotPayload(client, guildId) {
       logs_voice_channel_id: cfg.logs_voice_channel_id || null,
       logs_ignored_role_ids: Array.isArray(cfg.logs_ignored_role_ids) ? cfg.logs_ignored_role_ids : [],
       logs_ignored_user_ids: Array.isArray(cfg.logs_ignored_user_ids) ? cfg.logs_ignored_user_ids : [],
+      logs_ignored_users_show_mod_actions: Boolean(cfg.logs_ignored_users_show_mod_actions),
+      logs_ignored_user_mod_map: cfg.logs_ignored_user_mod_map && typeof cfg.logs_ignored_user_mod_map === 'object' ? cfg.logs_ignored_user_mod_map : {},
+      logs_ignored_users_meta: (Array.isArray(cfg.logs_ignored_user_ids) ? cfg.logs_ignored_user_ids : []).map(uid => {
+        const m = guild.members.cache.get(uid);
+        const u = m?.user || client.users.cache.get(uid);
+        const mapVal = cfg.logs_ignored_user_mod_map?.[uid];
+        return {
+          id: uid,
+          tag: u?.tag || u?.username || uid,
+          show_mod_actions: typeof mapVal === 'boolean' ? mapVal : Boolean(cfg.logs_ignored_users_show_mod_actions),
+        };
+      }),
     },
     welcome: {
       welcome_enabled: cfg.welcome_enabled !== false,
@@ -312,7 +324,18 @@ async function handleDashboardApiPost(client, guild, pathname, body, actorInfo =
     DB.setConfigField(gid, 'logs_joins_channel_id', d.logs_joins_channel_id || undefined);
     DB.setConfigField(gid, 'logs_voice_channel_id', d.logs_voice_channel_id || undefined);
     DB.setConfigField(gid, 'logs_ignored_role_ids', Array.isArray(d.logs_ignored_role_ids) ? d.logs_ignored_role_ids : []);
-    DB.setConfigField(gid, 'logs_ignored_user_ids', parseIdList(d.logs_ignored_user_ids));
+    const nextUsers = parseIdList(d.logs_ignored_user_ids);
+    DB.setConfigField(gid, 'logs_ignored_user_ids', nextUsers);
+    DB.setConfigField(gid, 'logs_ignored_users_show_mod_actions', Boolean(d.logs_ignored_users_show_mod_actions));
+    const rawMap = d.logs_ignored_user_mod_map && typeof d.logs_ignored_user_mod_map === 'object' ? d.logs_ignored_user_mod_map : {};
+    const prevMap = DB.getConfig(gid)?.logs_ignored_user_mod_map || {};
+    const nextMap = {};
+    for (const uid of nextUsers) {
+      if (typeof rawMap[uid] === 'boolean') nextMap[uid] = rawMap[uid];
+      else if (typeof prevMap[uid] === 'boolean') nextMap[uid] = prevMap[uid];
+      else nextMap[uid] = Boolean(d.logs_ignored_users_show_mod_actions);
+    }
+    DB.setConfigField(gid, 'logs_ignored_user_mod_map', nextMap);
     return { status: 200, data: { ok: true } };
   }
 

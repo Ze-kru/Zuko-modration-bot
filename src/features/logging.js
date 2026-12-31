@@ -70,6 +70,26 @@ async function isActorOrTargetLogIgnored(guild, cfg, candidates = [], roleIds = 
   return false;
 }
 
+function shouldLogIgnoredUserModActions(cfg, userId) {
+  if (!cfg || !userId) return false;
+  const map = cfg.logs_ignored_user_mod_map;
+  if (map && typeof map === 'object' && typeof map[userId] === 'boolean') {
+    return map[userId];
+  }
+  return Boolean(cfg.logs_ignored_users_show_mod_actions);
+}
+
+async function isActionCaseLogIgnored(guild, cfg, modId, targetId) {
+  if (!guild || !cfg) return false;
+  if (targetId && await isActorOrTargetLogIgnored(guild, cfg, [targetId])) return true;
+  if (!modId) return false;
+  const ignoredUsers = Array.isArray(cfg.logs_ignored_user_ids) ? cfg.logs_ignored_user_ids : [];
+  if (ignoredUsers.includes(modId)) {
+    return !shouldLogIgnoredUserModActions(cfg, modId);
+  }
+  return isActorOrTargetLogIgnored(guild, cfg, [modId]);
+}
+
 async function fetchAuditExecutor(guild, type, targetId = null, maxAgeMs = 8000, predicate = null) {
   const logs = await guild.fetchAuditLogs({ type, limit: 5 }).catch(() => null);
   if (!logs?.entries?.size) return null;
@@ -222,7 +242,7 @@ function buildActionCasePanel(cfg, c) {
 
 async function logActionCase(guild, caseEntry) {
   const cfg = DB.getConfig(guild.id);
-  if (await isActorOrTargetLogIgnored(guild, cfg, [caseEntry.mod_id, caseEntry.target_id])) return null;
+  if (await isActionCaseLogIgnored(guild, cfg, caseEntry.mod_id, caseEntry.target_id)) return null;
   const sent = await sendLogCard(guild, 'logs_actions_channel_id', buildActionCasePanel(cfg, caseEntry));
   if (sent) {
     DB.updateModCase(guild.id, caseEntry.case_num, {
@@ -235,7 +255,7 @@ async function logActionCase(guild, caseEntry) {
 
 async function editActionLogCase(guild, caseEntry) {
   const cfg = DB.getConfig(guild.id);
-  if (await isActorOrTargetLogIgnored(guild, cfg, [caseEntry.mod_id, caseEntry.target_id])) return false;
+  if (await isActionCaseLogIgnored(guild, cfg, caseEntry.mod_id, caseEntry.target_id)) return false;
   const chId = caseEntry.log_channel_id || cfg?.logs_actions_channel_id;
   if (!chId || !caseEntry.log_message_id) return false;
   const ch = guild.channels.cache.get(chId) || await guild.channels.fetch(chId).catch(() => null);
@@ -776,7 +796,7 @@ async function handleGuildBanAdd(ban) {
   const logs = await ban.guild.fetchAuditLogs({ type: AuditLogEvent.MemberBanAdd, limit: 3 }).catch(() => null);
   const hit = logs?.entries?.find(e => e.target?.id === ban.user.id && (Date.now() - e.createdTimestamp) < 10_000);
   if (hit?.executor?.id === ban.guild.client.user?.id) return;
-  if (await isActorOrTargetLogIgnored(ban.guild, cfg, [hit?.executor, ban.user])) return;
+  if (await isActionCaseLogIgnored(ban.guild, cfg, hit?.executor?.id, ban.user.id)) return;
 
   const entry = DB.addModCase({
     guildId: ban.guild.id,
@@ -800,7 +820,7 @@ async function handleGuildBanRemove(ban) {
   const logs = await ban.guild.fetchAuditLogs({ type: AuditLogEvent.MemberBanRemove, limit: 3 }).catch(() => null);
   const hit = logs?.entries?.find(e => e.target?.id === ban.user.id && (Date.now() - e.createdTimestamp) < 10_000);
   if (hit?.executor?.id === ban.guild.client.user?.id) return;
-  if (await isActorOrTargetLogIgnored(ban.guild, cfg, [hit?.executor, ban.user])) return;
+  if (await isActionCaseLogIgnored(ban.guild, cfg, hit?.executor?.id, ban.user.id)) return;
 
   const entry = DB.addModCase({
     guildId: ban.guild.id,
@@ -818,6 +838,8 @@ module.exports = {
   markModHandled,
   consumeModHandled,
   isActorOrTargetLogIgnored,
+  isActionCaseLogIgnored,
+  shouldLogIgnoredUserModActions,
   buildActionCasePanel,
   logActionCase,
   editActionLogCase,
