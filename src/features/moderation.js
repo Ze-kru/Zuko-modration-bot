@@ -804,6 +804,41 @@ async function executeChannelVisibility(guild, modMember, channel, hide = true, 
   });
 }
 
+async function executeChannelAdd(guild, modMember, channel, targetUser) {
+  const cfg = DB.getConfig(guild.id);
+  try {
+    if (channel.isThread?.()) {
+      await channel.members.add(targetUser.id);
+    } else if (channel.permissionOverwrites?.edit) {
+      await channel.permissionOverwrites.edit(targetUser.id, {
+        ViewChannel: true,
+        SendMessages: true,
+        ReadMessageHistory: true,
+        EmbedLinks: true,
+        AttachFiles: true,
+        UseExternalEmojis: true,
+      }, { reason: `Added to #${channel.name} by ${modMember.user.tag}` });
+    } else {
+      return { ok: false, error: 'this channel does not support permission overwrites.' };
+    }
+  } catch (err) {
+    return { ok: false, error: err?.message || 'failed updating channel permissions — check Zuko role hierarchy.' };
+  }
+
+  return {
+    ok: true,
+    panel: v2ModPanel({
+      title: `${getEmoji(cfg, 'check')}   **user added to channel**`,
+      body:
+        `**user**  ·  <@${targetUser.id}>  *(\`${targetUser.tag || targetUser.username || targetUser.id}\`)*\n` +
+        `**channel**  ·  <#${channel.id}>\n` +
+        `**perms**  ·  \`view\`, \`send\`, \`history\`, \`embed links\`, \`external emojis\`, \`attach files\``,
+      footer: `by ${modMember.user.tag}`,
+      accentColor: getEmbedColor(cfg),
+    }),
+  };
+}
+
 async function executePurge(guild, modMember, channel, amount, {
   user = null, botsOnly = false, contains = null, hasFilter = null,
 } = {}) {
@@ -1518,7 +1553,7 @@ const MOD_PREFIX_COMMANDS = new Set([
   'jail', 'unjail', 'strip', 'nuke', 'lockdown', 'forcenick',
   'imute', 'iunmute', 'rmute', 'runmute',
   'warn', 'warns', 'warnings', 'delwarn', 'clearwarns',
-  'modlogs', 'case', 'reason', 'lock', 'unlock', 'hide', 'unhide', 'slowmode',
+  'modlogs', 'case', 'reason', 'lock', 'unlock', 'hide', 'unhide', 'slowmode', 'add',
   'purge', 'purgebots', 'purgelinks', 'purgeimages', 'purgeuser',
   'nick', 'temprole', 'tr',
 ]);
@@ -1534,7 +1569,7 @@ async function handleModPrefixCommand(client, message, command, args, cfg) {
     jail: P.ModerateMembers, unjail: P.ModerateMembers, imute: P.ModerateMembers, iunmute: P.ModerateMembers, rmute: P.ModerateMembers, runmute: P.ModerateMembers,
     strip: P.Administrator, nuke: P.ManageChannels, lockdown: P.ManageChannels,
     warn: P.ModerateMembers, lock: P.ManageChannels, unlock: P.ManageChannels,
-    hide: P.ManageChannels, unhide: P.ManageChannels, slowmode: P.ManageChannels,
+    hide: P.ManageChannels, unhide: P.ManageChannels, slowmode: P.ManageChannels, add: P.ManageChannels,
     purge: P.ManageMessages, purgebots: P.ManageMessages, purgelinks: P.ManageMessages, purgeimages: P.ManageMessages, purgeuser: P.ManageMessages,
     nick: P.ManageNicknames, forcenick: P.ManageNicknames,
     temprole: P.ManageRoles, tr: P.ManageRoles,
@@ -1547,7 +1582,7 @@ async function handleModPrefixCommand(client, message, command, args, cfg) {
     jail: 'jail', unjail: 'jail', imute: 'jail', iunmute: 'jail', rmute: 'jail', runmute: 'jail',
     warn: 'warn', warns: 'warn', warnings: 'warn', delwarn: 'warn', clearwarns: 'warn',
     modlogs: 'cases', case: 'cases', reason: 'cases',
-    lock: 'channel', unlock: 'channel', hide: 'channel', unhide: 'channel', slowmode: 'channel',
+    lock: 'channel', unlock: 'channel', hide: 'channel', unhide: 'channel', slowmode: 'channel', add: 'channel',
     purge: 'purge', purgebots: 'purge', purgelinks: 'purge', purgeimages: 'purge', purgeuser: 'purge',
     nick: 'nick', forcenick: 'nick',
     temprole: 'temprole', tr: 'temprole',
@@ -1840,6 +1875,31 @@ async function handleModPrefixCommand(client, message, command, args, cfg) {
     }
     await message.channel.setRateLimitPerUser(sec, `Slowmode by ${modMember.user.tag}`).catch(() => {});
     await replyV2(message, v2Notice(`${check}   slowmode set to **${sec ? `${sec}s` : 'off'}** in <#${message.channel.id}>.`));
+    return true;
+  }
+
+  if (command === 'add') {
+    let targetChannel = message.channel;
+    let userId = null;
+    for (const tok of args) {
+      const chMatch = String(tok || '').trim().match(/^<#(\d{17,20})>$/);
+      if (chMatch && targetChannel.id === message.channel.id) {
+        const chFound = message.guild.channels.cache.get(chMatch[1])
+          || await message.guild.channels.fetch(chMatch[1]).catch(() => null);
+        if (chFound) { targetChannel = chFound; continue; }
+      }
+      if (!userId) {
+        const id = parseMentionOrId(tok);
+        if (id) userId = id;
+      }
+    }
+    const targetUser = userId ? await client.users.fetch(userId).catch(() => null) : null;
+    if (!targetUser) {
+      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}add @user [#channel]\``));
+      return true;
+    }
+    const res = await executeChannelAdd(message.guild, modMember, targetChannel, targetUser);
+    await replyV2(message, res.ok ? res.panel : v2Notice(`${cross}   ${res.error}`), { allowedMentions: { parse: [] } });
     return true;
   }
 
@@ -2162,6 +2222,7 @@ module.exports = {
   executeWarn,
   executeChannelLock,
   executeChannelVisibility,
+  executeChannelAdd,
   saveHideMessages,
   cleanupHideMessages,
   executePurge,

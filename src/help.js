@@ -30,6 +30,7 @@ const HELP_CATEGORIES = [
     commands: [
       { name: `/lock · /unlock · /lockdown start|end`, desc: 'lock one channel or all public text channels server-wide' },
       { name: `/hide · /unhide · /slowmode · /nuke`, desc: 'hide channels, set slowmode, or clone-nuke a channel' },
+      { name: `/add @user [#channel]  ·  ${PREFIX}add`, desc: 'add a user to a channel with basic chat & attach file permissions' },
       { name: `/purge [has:links|images|embeds|mentions]`, desc: 'bulk delete recent messages (-purgebots, -purgelinks, -purgeimages)' },
       { name: `/nick @user [name]  ·  ${PREFIX}nick`, desc: 'change or reset member nickname' },
       { name: `/temprole add|remove|list  ·  ${PREFIX}tr`, desc: 'assign or remove temporary roles' },

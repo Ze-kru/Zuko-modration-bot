@@ -12,7 +12,7 @@ const {
   getSetupAdminRoleIds, isModAdmin, getStaffModActions, buildStaffActionsPanel,
   isModAuthorized, isTargetImmune, replyNoModPerms, replyImmuneBlocked, resolveProofUrl, checkHierarchy,
   executeBan, executeUnban, executeKick, executeMute, executeUnmute, executeWarn,
-  executeChannelLock, executeChannelVisibility, saveHideMessages, cleanupHideMessages,
+  executeChannelLock, executeChannelVisibility, executeChannelAdd, saveHideMessages, cleanupHideMessages,
   executePurge, executeTempRoleAdd, executeTempRoleRemove, buildTempRoleListPanel,
   resolveAppealDecision, sendPunishmentDm, sendModLogsCard,
 } = require('../features/moderation');
@@ -615,6 +615,15 @@ function buildModSlashCommands() {
     .addStringOption(o => o.setName('duration').setDescription('e.g. 5s, 30s, 1m, 1h, or "off"').setRequired(true))
     .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH));
 
+  const add = new SlashCommandBuilder()
+    .setName('add')
+    .setDescription('Add a user to a channel with basic chat and attach file permissions')
+    .addUserOption(o => o.setName('user').setDescription('User to add to the channel').setRequired(true))
+    .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(
+      ChannelType.GuildText, ChannelType.GuildAnnouncement, ChannelType.GuildVoice,
+      ChannelType.GuildForum, ChannelType.GuildCategory
+    ));
+
   const purge = new SlashCommandBuilder()
     .setName('purge')
     .setDescription('Bulk-delete recent messages in this channel (1–100)')
@@ -770,7 +779,7 @@ function buildModSlashCommands() {
     massban, masskick, hardban, unbanall, jail, unjail, strip, nuke, lockdown, forcenick,
     imute, iunmute, rmute, runmute,
     warnings, delwarn, clearwarns, modlogs, modCase, reason, appeal,
-    lock, unlock, hide, unhide, slowmode, purge, nick, temprole,
+    lock, unlock, hide, unhide, slowmode, add, purge, nick, temprole,
   ];
 }
 
@@ -779,7 +788,7 @@ const MOD_SLASH_NAMES = new Set([
   'massban', 'masskick', 'hardban', 'unbanall', 'jail', 'unjail', 'strip', 'nuke', 'lockdown', 'forcenick',
   'imute', 'iunmute', 'rmute', 'runmute',
   'warnings', 'delwarn', 'clearwarns', 'modlogs', 'case', 'reason', 'appeal',
-  'lock', 'unlock', 'hide', 'unhide', 'slowmode', 'purge', 'nick', 'temprole',
+  'lock', 'unlock', 'hide', 'unhide', 'slowmode', 'add', 'purge', 'nick', 'temprole',
 ]);
 
 async function handleModSlash(client, interaction) {
@@ -801,7 +810,7 @@ async function handleModSlash(client, interaction) {
     strip: P.Administrator, nuke: P.ManageChannels, lockdown: P.ManageChannels,
     warn: P.ModerateMembers, lock: P.ManageChannels, unlock: P.ManageChannels,
     hide: P.ManageChannels, unhide: P.ManageChannels,
-    slowmode: P.ManageChannels, purge: P.ManageMessages,
+    slowmode: P.ManageChannels, add: P.ManageChannels, purge: P.ManageMessages,
     nick: P.ManageNicknames, forcenick: P.ManageNicknames,
     temprole: P.ManageRoles,
   };
@@ -814,7 +823,7 @@ async function handleModSlash(client, interaction) {
     warn: 'warn', warnings: 'warn', delwarn: 'warn', clearwarns: 'warn',
     modlogs: 'cases', case: 'cases', reason: 'cases',
     appeal: 'appeals',
-    lock: 'channel', unlock: 'channel', hide: 'channel', unhide: 'channel', slowmode: 'channel',
+    lock: 'channel', unlock: 'channel', hide: 'channel', unhide: 'channel', slowmode: 'channel', add: 'channel',
     purge: 'purge',
     nick: 'nick', forcenick: 'nick',
     temprole: 'temprole',
@@ -1142,6 +1151,15 @@ async function handleModSlash(client, interaction) {
     }
     await ch.setRateLimitPerUser(sec, `Slowmode by ${interaction.user.tag}`).catch(() => {});
     await replyV2(interaction, v2Notice(`${check}   slowmode set to **${sec ? `${sec}s` : 'off'}** in <#${ch.id}>.`));
+    return true;
+  }
+
+  if (cmd === 'add') {
+    const targetUser = interaction.options.getUser('user', true);
+    const ch = interaction.options.getChannel('channel') || interaction.channel;
+    await interaction.deferReply();
+    const res = await executeChannelAdd(interaction.guild, interaction.member, ch, targetUser);
+    await replyV2(interaction, res.ok ? res.panel : v2Notice(`${cross}   ${res.error}`), { allowedMentions: { parse: [] } });
     return true;
   }
 
