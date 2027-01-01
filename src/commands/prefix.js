@@ -32,7 +32,12 @@ const {
 } = require('../features/botCustomize');
 const {
   buildServerSettingsMenu, buildServerLogsMenu, buildRoleStyleMenu,
+  buildPaginatedListMenu, buildJailConfigMenu, buildWarnRulesMenu,
 } = require('../features/bleedMenus');
+const {
+  buildAntinukeMenu, buildWelcomeMenu, buildLevelsMenu,
+  buildTemplatesMenu, buildIgnoresMenu, buildCommandAccessMenu,
+} = require('../features/bleedSubMenus');
 
 function parseTargetArgId(arg) {
   const m = String(arg || '').trim().match(/^<@!?(\d{17,20})>$/) || String(arg || '').trim().match(/^(\d{17,20})$/);
@@ -112,6 +117,86 @@ async function handlePrefixCommand(client, message, cfg, overrideText = null) {
     const roleId = roleObj && roleObj.id !== gid && !roleObj.managed ? roleObj.id : null;
     return message.reply({
       ...buildRoleStyleMenu(message.guild, message.author.id, cfg, roleId),
+      allowedMentions: { parse: [] },
+    }).catch(() => null);
+  }
+
+  if (command === 'antinuke' || ((command === 'conf' || command === 'config') && (args[0] || '').toLowerCase() === 'antinuke')) {
+    if (!isOwner(message.author.id) && message.author.id !== message.guild.ownerId) {
+      return replyV2(message, v2Notice(`${cross}   only the **server owner** or **bot owner** can manage Anti-Nuke.`));
+    }
+    return message.reply({
+      ...buildAntinukeMenu(message.guild, message.author.id, cfg),
+      allowedMentions: { parse: [] },
+    }).catch(() => null);
+  }
+
+  if (command === 'welcome' || ((command === 'conf' || command === 'config') && (args[0] || '').toLowerCase() === 'welcome' && (!args[1] || ['menu', 'config'].includes(args[1].toLowerCase())))) {
+    if (!isOwnerOrAdmin(message.member, cfg)) {
+      return replyV2(message, v2Notice(`${cross}   only admins or the server owner can manage Welcome settings.`));
+    }
+    return message.reply({
+      ...buildWelcomeMenu(message.guild, message.author.id, cfg),
+      allowedMentions: { parse: [] },
+    }).catch(() => null);
+  }
+
+  if (command === 'joinrole' || command === 'joinroles' || ((command === 'conf' || command === 'config') && (args[0] || '').toLowerCase() === 'joinrole')) {
+    if (!isOwnerOrAdmin(message.member, cfg)) {
+      return replyV2(message, v2Notice(`${cross}   only admins or the server owner can manage Auto Join Roles.`));
+    }
+    return message.reply({
+      ...buildPaginatedListMenu(message.guild, message.author.id, cfg, 'joinroles', 0),
+      allowedMentions: { parse: [] },
+    }).catch(() => null);
+  }
+
+  if (command === 'staff' || ((command === 'conf' || command === 'config') && (args[0] || '').toLowerCase() === 'staff')) {
+    if (!isOwnerOrAdmin(message.member, cfg)) {
+      return replyV2(message, v2Notice(`${cross}   only admins or the server owner can manage Staff Roles.`));
+    }
+    return message.reply({
+      ...buildPaginatedListMenu(message.guild, message.author.id, cfg, 'staff', 0),
+      allowedMentions: { parse: [] },
+    }).catch(() => null);
+  }
+
+  if ((command === 'jail' && ['config', 'menu'].includes((args[0] || '').toLowerCase())) || ((command === 'conf' || command === 'config') && (args[0] || '').toLowerCase() === 'jail')) {
+    if (!isOwnerOrAdmin(message.member, cfg)) {
+      return replyV2(message, v2Notice(`${cross}   only admins or the server owner can configure Jail settings.`));
+    }
+    return message.reply({
+      ...buildJailConfigMenu(message.guild, message.author.id, cfg),
+      allowedMentions: { parse: [] },
+    }).catch(() => null);
+  }
+
+  if (command === 'warnrules' || command === 'warnaction' || ((command === 'conf' || command === 'config') && (args[0] || '').toLowerCase() === 'warn-action')) {
+    if (!isOwnerOrAdmin(message.member, cfg)) {
+      return replyV2(message, v2Notice(`${cross}   only admins or the server owner can manage warn escalation rules.`));
+    }
+    return message.reply({
+      ...buildWarnRulesMenu(message.guild, message.author.id, cfg, 0),
+      allowedMentions: { parse: [] },
+    }).catch(() => null);
+  }
+
+  if (command === 'ignore' || command === 'ignores') {
+    if (!isOwnerOrAdmin(message.member, cfg)) {
+      return replyV2(message, v2Notice(`${cross}   only admins or the server owner can manage channel ignores.`));
+    }
+    return message.reply({
+      ...buildIgnoresMenu(message.guild, message.author.id, cfg),
+      allowedMentions: { parse: [] },
+    }).catch(() => null);
+  }
+
+  if (command === 'access') {
+    if (!isOwnerOrAdmin(message.member, cfg)) {
+      return replyV2(message, v2Notice(`${cross}   only admins or the server owner can manage role command access.`));
+    }
+    return message.reply({
+      ...buildCommandAccessMenu(message.guild, message.author.id, cfg),
       allowedMentions: { parse: [] },
     }).catch(() => null);
   }
@@ -266,12 +351,23 @@ async function handlePrefixCommand(client, message, cfg, overrideText = null) {
     if (!hasCommandAccess(message.member, cfg, 'help')) {
       return replyV2(message, v2Notice(`${cross}   only staff, admins, or authorized roles can view the help menu.`));
     }
-    return sendHelpMenu(message, message.author.id, client, args[0] || 'moderation');
+    const arg = (args[0] || '').toLowerCase();
+    const isCat = ['moderation', 'channels', 'tickets', 'templates', 'setup'].includes(arg);
+    return sendHelpMenu(message, message.author.id, client, isCat ? arg : 'moderation', isCat ? null : (arg || null));
   }
 
-  if (command === 'level' || command === 'lvl' || command === 'rank') {
-    if (cfg?.level_enabled === false) return;
+  if (command === 'level' || command === 'lvl' || command === 'rank' || command === 'levels') {
+    if (cfg?.level_enabled === false && !['menu', 'config'].includes((args[0] || '').toLowerCase())) return;
     const subArg = (args[0] || '').toLowerCase();
+    if (subArg === 'menu' || subArg === 'config') {
+      if (!isOwnerOrAdmin(message.member, cfg)) {
+        return replyV2(message, v2Notice(`${cross}   only admins or the server owner can configure leveling.`));
+      }
+      return message.reply({
+        ...buildLevelsMenu(message.guild, message.author.id, cfg),
+        allowedMentions: { parse: [] },
+      }).catch(() => null);
+    }
     if (['lb', 'top', 'leaderboard'].includes(subArg)) {
       const mArg = (args[1] || '').toLowerCase();
       const mode = ['vc', 'voice'].includes(mArg) ? 'voice' : ['text', 'chat', 'msg'].includes(mArg) ? 'text' : 'all';
@@ -316,6 +412,12 @@ async function handlePrefixCommand(client, message, cfg, overrideText = null) {
       return replyV2(message, v2Notice(`${cross}   you don't have permission to use templates.`));
     }
     const rawSub = (args[0] || '').toLowerCase();
+    if (!rawSub || rawSub === 'menu' || rawSub === 'list') {
+      return message.reply({
+        ...buildTemplatesMenu(message.guild, message.author.id, cfg, 0),
+        allowedMentions: { parse: [] },
+      }).catch(() => null);
+    }
     const isSend = rawSub === 'send' || rawSub === 'post';
     const nameArg = isSend ? args[1] : args[0];
     const chArg = isSend ? args[2] : args[1];

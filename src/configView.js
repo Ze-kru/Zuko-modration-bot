@@ -189,32 +189,21 @@ function buildConfigViewComponents(guild, cfg, activeTab, disabled = false) {
 async function sendConfigView(interaction, invokerId, guildId, initialTab = 'moderation') {
   const guild = interaction.guild;
   const cfg = DB.getConfig(guildId);
-  let tab = resolveViewTab(initialTab);
-
-  const sent = await replyV2(interaction, buildConfigViewComponents(guild, cfg, tab, false), {
-    ephemeral: true,
-    allowedMentions: { parse: [] },
-    fetchReply: true,
-    guildId,
-  });
-  if (!sent) return;
-
-  const collector = sent.createMessageComponentCollector({ componentType: ComponentType.Button, time: 180_000 });
-  collector.on('collect', async (i) => {
-    if (i.user.id !== invokerId) return i.reply({ content: 'Run `/conf view` yourself.', ephemeral: true }).catch(() => {});
-    if (!i.customId.startsWith('cfgv:')) return;
-    tab = i.customId.slice('cfgv:'.length);
-    await i.update(v2Payload(buildConfigViewComponents(guild, DB.getConfig(guildId), tab, false), {
-      allowedMentions: { parse: [] },
-      guildId,
-    })).catch(() => {});
-  });
-  collector.on('end', () => {
-    sent.edit(v2Payload(buildConfigViewComponents(guild, DB.getConfig(guildId), tab, true), {
-      allowedMentions: { parse: [] },
-      guildId,
-    })).catch(() => {});
-  });
+  const catMap = {
+    moderation: 'moderation',
+    roles: 'roles',
+    logs: 'logs',
+    security: 'security',
+    leveling: 'community',
+    community: 'community',
+    tools: 'community',
+    theme: 'customize',
+    customize: 'customize',
+  };
+  const mappedCat = catMap[String(initialTab || '').toLowerCase()] || 'moderation';
+  const { buildServerSettingsMenu } = require('./features/bleedMenus');
+  const payload = buildServerSettingsMenu(guild, invokerId, cfg, mappedCat);
+  return interaction.reply({ ...payload, ephemeral: true, allowedMentions: { parse: [] } }).catch(() => {});
 }
 
 module.exports = {

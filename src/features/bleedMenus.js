@@ -54,6 +54,22 @@ function makeEditButton(cfg, customId, labelFallback = null) {
   return btn.toJSON();
 }
 
+function makeToggleButton(cfg, customId, isOn) {
+  const btn = new ButtonBuilder().setCustomId(customId).setStyle(ButtonStyle.Secondary);
+  const em = getButtonEmoji(cfg, isOn ? 'toggleOn' : 'toggleOff', isOn ? '🟢' : '⚪');
+  if (em) try { btn.setEmoji(em); } catch (_) { btn.setLabel(isOn ? 'On' : 'Off'); }
+  else btn.setLabel(isOn ? 'On' : 'Off');
+  return btn.toJSON();
+}
+
+function makeViewButton(customId, label = 'View') {
+  return new ButtonBuilder().setCustomId(customId).setLabel(label).setStyle(ButtonStyle.Secondary).toJSON();
+}
+
+function makeBackButton(customId, label = 'Back') {
+  return new ButtonBuilder().setCustomId(customId).setLabel(label).setStyle(ButtonStyle.Danger);
+}
+
 function numBadge(cfg, oneBased) {
   const slot = `num${oneBased}`;
   return oneBased >= 1 && oneBased <= 5 ? (getEmoji(cfg, slot) || `\`${oneBased}\``) : `\`${oneBased}\``;
@@ -100,43 +116,42 @@ function buildServerSettingsMenu(guild, userId, cfg = null, catOverride = null) 
   if (cat === 'moderation') {
     const modLog = cfg.logs_actions_channel_id;
     const muteCount = [cfg.mod_mute_role_id, cfg.mod_jail_role_id, cfg.mod_imute_role_id, cfg.mod_rmute_role_id].filter(Boolean).length;
-    const staffRole = cfg.staff_role_id;
-    const modRole = cfg.mod_role_id;
     const appealCh = cfg.mod_appeal_channel_id;
-    const appDef = cfg.mod_appeal_defaults || {};
+    const warnRules = Array.isArray(cfg.mod_warn_thresholds) ? cfg.mod_warn_thresholds.length : 0;
+    const fpCount = Object.keys(cfg.fake_permissions || {}).length + Object.keys(cfg.fake_user_permissions || {}).length;
+    const cmdGrantCount = Object.keys(cfg.command_access || {}).length;
     const actionsEnabled = STAFF_ACTION_ORDER.filter(k => cfg.mod_staff_actions?.[k]).length;
 
     inner.push(
       v2Section([`${modLog ? onIc : offIc} **Mod Log:** ${modLog ? `<#${modLog}>` : '*Off*'}`], rowBtn('log_actions')),
       v2Section([
-        `${(staffRole || modRole) ? onIc : offIc} **Staff & Mod Roles:** ${[staffRole, modRole].filter(Boolean).length} of 2`,
-        `-# Staff: ${staffRole ? `<@&${staffRole}>` : '*none*'} · Mod: ${modRole ? `<@&${modRole}>` : '*none*'}`,
-      ], rowBtn('staff_mod_roles')),
+        `${(cfg.mod_jail_channel_id || cfg.mod_jail_role_id || muteCount || appealCh) ? onIc : offIc} **Jail, Mute & Appeals:** ${muteCount}/4 roles`,
+        `-# Jail: ${cfg.mod_jail_channel_id ? `<#${cfg.mod_jail_channel_id}>` : '*not set*'} · Appeal: ${appealCh ? `<#${appealCh}>` : '*Off*'}`,
+      ], rowBtn('jail_menu')),
       v2Section([
-        `${muteCount ? onIc : offIc} **Punishment Roles:** ${muteCount} of 4`,
-        `-# Mute: ${cfg.mod_mute_role_id ? `<@&${cfg.mod_mute_role_id}>` : '*none*'} · Jail: ${cfg.mod_jail_role_id ? `<@&${cfg.mod_jail_role_id}>` : '*none*'} · Image/React: ${[cfg.mod_imute_role_id, cfg.mod_rmute_role_id].filter(Boolean).length}/2`,
-      ], rowBtn('punishment_roles')),
-      v2Section([
-        `${actionsEnabled ? onIc : offIc} **Staff Action Matrix:** ${actionsEnabled}/${STAFF_ACTION_ORDER.length} enabled`,
+        `${actionsEnabled ? onIc : offIc} **Staff Actions:** ${actionsEnabled}/${STAFF_ACTION_ORDER.length} enabled`,
       ], rowBtn('staff_actions')),
       v2Section([
-        `${appealCh ? onIc : offIc} **Appeals:** ${appealCh ? `<#${appealCh}>` : '*Off*'}`,
-        `-# Appealable: warn ${appDef.warn ? onIc : offIc} · mute ${appDef.mute ? onIc : offIc} · kick ${appDef.kick ? onIc : offIc} · ban ${appDef.ban ? onIc : offIc}`,
-      ], rowBtn('appeals'))
+        `${warnRules ? onIc : offIc} **Warn Escalations:** ${warnRules} rule(s)`,
+      ], rowBtn('warn_rules')),
+      v2Section([
+        `${fpCount ? onIc : offIc} **Fake Permissions & Access:** ${fpCount} target(s) · ${cmdGrantCount} cmd(s)`,
+      ], rowBtn('fakeperms_menu'))
     );
   } else if (cat === 'roles') {
+    const staffList = [...new Set([...(cfg.staff_role_id ? [cfg.staff_role_id] : []), ...(Array.isArray(cfg.staff_role_ids) ? cfg.staff_role_ids : [])])];
     const admins = getSetupAdminRoleIds(cfg);
     const immune = Array.isArray(cfg.mod_immune_role_ids) ? cfg.mod_immune_role_ids : [];
     const joins = Array.isArray(cfg.join_role_ids) ? cfg.join_role_ids : [];
     inner.push(
       v2Section([
-        `${(cfg.staff_role_id || cfg.mod_role_id) ? onIc : offIc} **Staff & Mod Roles**`,
-        `-# Staff: ${cfg.staff_role_id ? `<@&${cfg.staff_role_id}>` : '*none*'} · Mod: ${cfg.mod_role_id ? `<@&${cfg.mod_role_id}>` : '*none*'}`,
-      ], rowBtn('staff_mod_roles')),
+        `${staffList.length ? onIc : offIc} **Staff Roles:** ${staffList.length} role(s)`,
+        `-# Mod Role: ${cfg.mod_role_id ? `<@&${cfg.mod_role_id}>` : '*none*'}`,
+      ], rowBtn('list_staff')),
       v2Section([`${admins.length ? onIc : offIc} **Zuko Admin Roles:** ${admins.length} role(s)`], rowBtn('list_admins')),
       v2Section([`${immune.length ? onIc : offIc} **Mod-Immune Roles:** ${immune.length} role(s)`], rowBtn('list_immune')),
       v2Section([`${joins.length ? onIc : offIc} **Auto Join Roles:** ${joins.length} role(s) (${cfg.join_roles_include_bots ? 'humans + bots' : 'humans only'})`], rowBtn('list_joinroles')),
-      v2Section([`${getEmoji(cfg, 'sparkle')} **Role Icons & Emojis:** customize role look`], rowBtn('role_style'))
+      v2Section([`${getEmoji(cfg, 'sparkle')} **Role Icons, Emojis & Colors:** customize role look`], rowBtn('role_style'))
     );
   } else if (cat === 'logs') {
     const activeGroups = Object.entries(LOG_GROUPS).filter(([, m]) => Boolean(cfg[m.field]));
@@ -157,32 +172,40 @@ function buildServerSettingsMenu(guild, userId, cfg = null, catOverride = null) 
     const ar = getAntiRaidSettings(cfg);
     const fl = getFilterSettings(cfg);
     const raidNow = isAntiRaidActive(guild.id);
+    const fpCount = Object.keys(cfg.fake_permissions || {}).length + Object.keys(cfg.fake_user_permissions || {}).length;
     inner.push(
       v2Section([
-        `${an.enabled ? onIc : offIc} **Anti-Nuke:** \`${an.threshold}/${Math.round(an.windowMs / 1000)}s → ${an.punishment}\`${an.revert ? ' *(auto-revert)*' : ''}`,
+        `${an.enabled ? onIc : offIc} **Antinuke:** \`${an.threshold}/${Math.round(an.windowMs / 1000)}s → ${an.punishment}\`${an.revert ? ' *(auto-revert)*' : ''}`,
       ], rowBtn('antinuke')),
       v2Section([
-        `${(an.whitelistIds.length || an.whitelistRoles.length) ? onIc : offIc} **Antinuke Admins / Whitelist:** ${an.whitelistIds.length} user(s) · ${an.whitelistRoles.length} role(s)`,
-      ], rowBtn('list_antinuke')),
-      v2Section([
-        `${ar.enabled ? onIc : offIc} **Anti-Raid:** \`${ar.threshold}/${Math.round(ar.windowMs / 1000)}s → ${ar.punishment}\`${raidNow ? ' *(RAID ACTIVE)*' : ''}`,
+        `${ar.enabled ? onIc : offIc} **Antiraid:** \`${ar.threshold}/${Math.round(ar.windowMs / 1000)}s → ${ar.punishment}\`${raidNow ? ' *(RAID ACTIVE)*' : ''}`,
       ], rowBtn('antiraid')),
       v2Section([
-        `${fl.enabled ? onIc : offIc} **Filters & Scam:** Scam ${fl.scamEnabled ? 'ON' : 'OFF'} · ${fl.words.length} blocked word(s)`,
-      ], rowBtn('filters'))
+        `${fl.enabled ? onIc : offIc} **Auto-mod Filters:** Scam ${fl.scamEnabled ? 'ON' : 'OFF'} · ${fl.words.length} blocked word(s)`,
+      ], rowBtn('filters')),
+      v2Section([
+        `${fpCount ? onIc : offIc} **Fake Permissions:** ${fpCount} role/user rule(s)`,
+      ], rowBtn('fakeperms_menu'))
     );
   } else if (cat === 'community') {
     const lv = getLevelSettings(cfg);
     const wOn = cfg.welcome_enabled !== false;
+    const tplCount = Object.keys(cfg.templates || {}).length;
     inner.push(
       v2Section([
-        `${wOn ? onIc : offIc} **Welcome Messages:** ${cfg.welcome_channel_id ? `<#${cfg.welcome_channel_id}>` : '*not set*'}`,
+        `${wOn ? onIc : offIc} **Welcome & Join Roles:** ${cfg.welcome_channel_id ? `<#${cfg.welcome_channel_id}>` : '*not set*'}`,
         `-# Layout: ${cfg.welcome_custom_json ? cfg.welcome_custom_json.mode : 'default v2'} · Delete on leave: ${cfg.welcome_delete_mode || '24h'}`,
       ], rowBtn('welcome_menu')),
       v2Section([
-        `${lv.enabled ? onIc : offIc} **Leveling (Text & 5m VC):** ${lv.enabled ? 'Active' : 'Disabled'}`,
+        `${lv.enabled ? onIc : offIc} **Levels (Text & 5m VC):** ${lv.enabled ? 'On' : 'Off'}`,
         `-# Channel: ${cfg.level_channel_id ? `<#${cfg.level_channel_id}>` : '*disabled*'} · ${lv.msgXp} msg / ${lv.vcXp} vc XP`,
-      ], rowBtn('leveling_menu'))
+      ], rowBtn('leveling_menu')),
+      v2Section([
+        `${tplCount ? onIc : offIc} **Embed Templates:** ${tplCount} saved template(s)`,
+      ], rowBtn('templates_menu')),
+      v2Section([
+        `${settingsIc} **Channel Ignores:** filter channels from leveling/logs`,
+      ], rowBtn('ignores_menu'))
     );
   } else {
     const stored = getStoredBotProfile(cfg);
@@ -344,18 +367,49 @@ function buildLogExemptionsPanel(guild, userId, cfg) {
 
 // ── 3. Paginated Role / Admin Menus (Screenshots #4, #5, #6, #8) ─
 const LIST_CONFIG = Object.freeze({
-  admins:    { title: 'Zuko Admin Roles',    max: 25, noun: 'roles',  emojiSlot: 'modShield', backCat: 'roles',    isUsers: false },
-  immune:    { title: 'Mod-Immune Roles',    max: 25, noun: 'roles',  emojiSlot: 'modShield', backCat: 'roles',    isUsers: false },
-  joinroles: { title: 'Auto Join Roles',     max: 10, noun: 'roles',  emojiSlot: 'sparkle',   backCat: 'roles',    isUsers: false },
-  antinuke:  { title: 'Antinuke Admins',     max: 25, noun: 'admins', emojiSlot: 'crown',     backCat: 'security', isUsers: true  },
+  staff:               { title: 'Staff Roles',              max: 35, noun: 'roles',  emojiSlot: 'modShield', backCat: 'roles',     isUsers: false },
+  admins:              { title: 'Zuko Admin Roles',         max: 25, noun: 'roles',  emojiSlot: 'modShield', backCat: 'roles',     isUsers: false },
+  immune:              { title: 'Mod-Immune Roles',         max: 25, noun: 'roles',  emojiSlot: 'modShield', backCat: 'roles',     isUsers: false },
+  joinroles:           { title: 'Auto Join Roles',          max: 10, noun: 'roles',  emojiSlot: 'sparkle',   backCat: 'roles',     isUsers: false },
+  antinuke:            { title: 'Antinuke Admins / Whitelist', max: 25, noun: 'admins', emojiSlot: 'crown',  backCat: 'antinuke',  isUsers: true  },
+  antinuke_roles:      { title: 'Antinuke Whitelist Roles', max: 25, noun: 'roles',  emojiSlot: 'modShield', backCat: 'antinuke',  isUsers: false },
+  antiraid:            { title: 'Antiraid Whitelist',       max: 50, noun: 'users',  emojiSlot: 'modShield', backCat: 'antiraid',  isUsers: true  },
+  level_ignored_users: { title: 'Level Ignored Users',      max: 50, noun: 'users',  emojiSlot: 'modInfo',   backCat: 'leveling',  isUsers: true  },
 });
 
 function getListItems(cfg, kind) {
+  if (kind === 'staff') {
+    const out = new Set();
+    if (cfg.staff_role_id) out.add(cfg.staff_role_id);
+    if (Array.isArray(cfg.staff_role_ids)) for (const id of cfg.staff_role_ids) if (id) out.add(id);
+    return [...out];
+  }
   if (kind === 'admins') return getSetupAdminRoleIds(cfg);
   if (kind === 'immune') return Array.isArray(cfg.mod_immune_role_ids) ? cfg.mod_immune_role_ids : [];
   if (kind === 'joinroles') return Array.isArray(cfg.join_role_ids) ? cfg.join_role_ids : [];
   if (kind === 'antinuke') return Array.isArray(cfg.antinuke_whitelist_ids) ? cfg.antinuke_whitelist_ids : [];
+  if (kind === 'antinuke_roles') return Array.isArray(cfg.antinuke_whitelist_roles) ? cfg.antinuke_whitelist_roles : [];
+  if (kind === 'antiraid') return Array.isArray(cfg.antiraid_whitelist_ids) ? cfg.antiraid_whitelist_ids : [];
+  if (kind === 'level_ignored_users') return Array.isArray(cfg.level_ignored_users) ? cfg.level_ignored_users : [];
   return [];
+}
+
+function saveListItems(gid, kind, nextArr) {
+  if (kind === 'staff') {
+    DB.setConfigField(gid, 'staff_role_ids', nextArr.length ? nextArr : undefined);
+    DB.setConfigField(gid, 'staff_role_id', nextArr[0] || undefined);
+    return;
+  }
+  const fieldMap = {
+    admins: 'setup_admin_role_ids',
+    immune: 'mod_immune_role_ids',
+    joinroles: 'join_role_ids',
+    antinuke: 'antinuke_whitelist_ids',
+    antinuke_roles: 'antinuke_whitelist_roles',
+    antiraid: 'antiraid_whitelist_ids',
+    level_ignored_users: 'level_ignored_users',
+  };
+  if (fieldMap[kind]) DB.setConfigField(gid, fieldMap[kind], nextArr);
 }
 
 function buildPaginatedListMenu(guild, userId, cfg, kind, page = 0) {
@@ -403,58 +457,145 @@ function buildPaginatedListMenu(guild, userId, cfg, kind, page = 0) {
     row.toJSON(),
   ];
 
+  if (kind === 'joinroles') {
+    const botsOn = Boolean(cfg.join_roles_include_bots);
+    inner.push(
+      v2Separator(false, 1),
+      v2Section([
+        `${getEmoji(cfg, botsOn ? 'toggleOn' : 'toggleOff')} **Assign Join Roles to Bots:** ${botsOn ? 'On' : 'Off'}`,
+        '-# Include bot accounts when assigning auto join roles',
+      ], makeToggleButton(cfg, `zmenu:toggle:${userId}:join_roles_include_bots`, botsOn))
+    );
+  }
+
   return v2Payload([v2Container(inner, getEmbedColor(cfg))], {
     guildId: guild.id,
     allowedMentions: { parse: [] },
   });
 }
 
-// ── 4. Security, Welcome, Leveling & Role Icon/Emoji Menus ──────
-function buildSecuritySubMenu(guild, userId, cfg, kind) {
+// ── 4. Jail, Appeals, Warn Rules & Security Sub-Menus ───────────
+function buildJailConfigMenu(guild, userId, cfg = null) {
+  cfg = cfg || DB.getConfig(guild.id) || {};
+  const settingsIc = getEmoji(cfg, 'settingsIcon');
   const onIc = getEmoji(cfg, 'toggleOn');
   const offIc = getEmoji(cfg, 'toggleOff');
-  if (kind === 'antinuke') {
-    const an = getAntiNukeSettings(cfg);
-    const inner = [
-      v2Section([`${an.enabled ? onIc : offIc} **Anti-Nuke Protection**`, `-# Threshold: ${an.threshold} actions / ${Math.round(an.windowMs / 1000)}s · Punishment: ${an.punishment}`],
-        new ButtonBuilder().setCustomId(`zmenu:toggle:${userId}:antinuke_enabled`).setLabel(an.enabled ? 'Disable' : 'Enable').setStyle(an.enabled ? ButtonStyle.Danger : ButtonStyle.Primary).toJSON()),
-      v2Section([`${an.revert ? onIc : offIc} **Auto-Revert Nuke Damage**`, '-# Restores deleted channels, roles & unbans victims'],
-        new ButtonBuilder().setCustomId(`zmenu:toggle:${userId}:antinuke_revert`).setLabel(an.revert ? 'Disable' : 'Enable').setStyle(ButtonStyle.Secondary).toJSON()),
-      v2Section([`**Rules & Alert Channel**`, `-# ${an.threshold}/${Math.round(an.windowMs / 1000)}s → ${an.punishment}`], makeEditButton(cfg, `zmenu:modal:${userId}:antinuke`)),
-      new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId(`zmenu:open:${userId}:list_antinuke`).setLabel('Whitelist / Admins').setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder().setCustomId(`zmenu:back:${userId}:security`).setLabel('Back').setStyle(ButtonStyle.Danger),
-      ).toJSON(),
-    ];
-    return v2Payload([v2Container(inner, getEmbedColor(cfg))], { guildId: guild.id });
-  }
-  if (kind === 'antiraid') {
-    const ar = getAntiRaidSettings(cfg);
-    const active = isAntiRaidActive(guild.id);
-    const inner = [
-      v2Section([`${ar.enabled ? onIc : offIc} **Automatic Anti-Raid**`, `-# ${ar.threshold} joins / ${Math.round(ar.windowMs / 1000)}s → ${ar.punishment}`],
-        new ButtonBuilder().setCustomId(`zmenu:toggle:${userId}:antiraid_enabled`).setLabel(ar.enabled ? 'Disable' : 'Enable').setStyle(ar.enabled ? ButtonStyle.Danger : ButtonStyle.Primary).toJSON()),
-      v2Section([`${active ? onIc : offIc} **Live Raid Mode**`, `-# Emergency shield right now`],
-        new ButtonBuilder().setCustomId(`zmenu:toggle:${userId}:raid_now`).setLabel(active ? 'Lift Raid Mode' : 'Activate Now').setStyle(ButtonStyle.Secondary).toJSON()),
-      v2Section([`**Thresholds & Punishment (OwO Tunable)**`, `-# Includes "none" (alert-only) option`], makeEditButton(cfg, `zmenu:modal:${userId}:antiraid`)),
-      new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId(`zmenu:back:${userId}:security`).setLabel('Back').setStyle(ButtonStyle.Danger)
-      ).toJSON(),
-    ];
-    return v2Payload([v2Container(inner, getEmbedColor(cfg))], { guildId: guild.id });
-  }
-  const fl = getFilterSettings(cfg);
+  const jailCh = cfg.mod_jail_channel_id;
+  const jailRole = cfg.mod_jail_role_id;
+  const muteRole = cfg.mod_mute_role_id;
+  const imuteRole = cfg.mod_imute_role_id;
+  const rmuteRole = cfg.mod_rmute_role_id;
+  const appealCh = cfg.mod_appeal_channel_id;
+  const appDef = cfg.mod_appeal_defaults || {};
+  const jailedCount = Object.keys(DB.read?.().jailed_members?.[guild.id] || {}).length;
+
+  const chSel = new ChannelSelectMenuBuilder()
+    .setCustomId(`zmenu:jailchpick:${userId}`)
+    .setPlaceholder(jailCh ? `Jail Channel: #${guild.channels.cache.get(jailCh)?.name || jailCh}` : 'Select #jail Channel...')
+    .setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement);
+
+  const roleSel = new RoleSelectMenuBuilder()
+    .setCustomId(`zmenu:jailrolepick:${userId}`)
+    .setPlaceholder(jailRole ? `Jail Role: @${guild.roles.cache.get(jailRole)?.name || jailRole}` : 'Select @jailed Role...');
+
+  const appealChSel = new ChannelSelectMenuBuilder()
+    .setCustomId(`zmenu:appealchpick:${userId}`)
+    .setPlaceholder(appealCh ? `Appeal Channel: #${guild.channels.cache.get(appealCh)?.name || appealCh}` : 'Select Appeal Review Channel...')
+    .setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement);
+
+  const appBtns = ['warn', 'mute', 'kick', 'ban'].map(k => {
+    const isOn = Boolean(appDef[k]);
+    const b = new ButtonBuilder()
+      .setCustomId(`zmenu:appdef:${userId}:${k}`)
+      .setLabel(`Appeal ${k.charAt(0).toUpperCase() + k.slice(1)}`)
+      .setStyle(ButtonStyle.Secondary);
+    const em = getButtonEmoji(cfg, isOn ? 'toggleOn' : 'toggleOff', isOn ? '🟢' : '⚪');
+    if (em) try { b.setEmoji(em); } catch (_) {}
+    return b;
+  });
+
   const inner = [
-    v2Section([`${fl.enabled ? onIc : offIc} **Auto-Filter System**`],
-      new ButtonBuilder().setCustomId(`zmenu:toggle:${userId}:filter_enabled`).setLabel(fl.enabled ? 'Disable' : 'Enable').setStyle(fl.enabled ? ButtonStyle.Danger : ButtonStyle.Primary).toJSON()),
-    v2Section([`${fl.scamEnabled ? onIc : offIc} **Scam & Phishing Filter**`],
-      new ButtonBuilder().setCustomId(`zmenu:toggle:${userId}:filter_scam_enabled`).setLabel(fl.scamEnabled ? 'Disable' : 'Enable').setStyle(ButtonStyle.Secondary).toJSON()),
-    v2Section([`**Blocked Words (${fl.words.length}) & Exemptions**`, `-# Action: ${fl.action} · Exempt Roles: ${fl.exemptRoles.length}`], makeEditButton(cfg, `zmenu:modal:${userId}:filter`)),
+    v2Text(`${settingsIc}   **Jail, Mutes & Appeals**`),
+    v2Text(`-# Jailed members tracked: **${jailedCount}**`),
+    v2Separator(true, 1),
+    v2Section([
+      `${jailCh ? onIc : offIc} **Jail Channel:** ${jailCh ? `<#${jailCh}>` : '*Not set*'}`,
+      `${jailRole ? onIc : offIc} **Jail Role:** ${jailRole ? `<@&${jailRole}>` : '*Not set*'}`,
+    ], makeEditButton(cfg, `zmenu:open:${userId}:punishment_roles`)),
+    new ActionRowBuilder().addComponents(chSel).toJSON(),
+    new ActionRowBuilder().addComponents(roleSel).toJSON(),
+    v2Separator(true, 1),
+    v2Section([
+      `${(muteRole || imuteRole || rmuteRole) ? onIc : offIc} **Mute Roles:** ${[muteRole, imuteRole, rmuteRole].filter(Boolean).length} of 3`,
+      `-# Text: ${muteRole ? `<@&${muteRole}>` : '*none*'} · Image: ${imuteRole ? `<@&${imuteRole}>` : '*none*'} · React: ${rmuteRole ? `<@&${rmuteRole}>` : '*none*'}`,
+    ], makeEditButton(cfg, `zmenu:open:${userId}:punishment_roles`)),
+    v2Separator(true, 1),
+    v2Text(`${appealCh ? onIc : offIc} **Appeal Review Channel:** ${appealCh ? `<#${appealCh}>` : '*Off*'}`),
+    new ActionRowBuilder().addComponents(appealChSel).toJSON(),
+    new ActionRowBuilder().addComponents(...appBtns).toJSON(),
+    v2Separator(true, 1),
+    new ActionRowBuilder().addComponents(makeBackButton(`zmenu:back:${userId}:moderation`)).toJSON(),
+  ];
+
+  return v2Payload([v2Container(inner, getEmbedColor(cfg))], {
+    guildId: guild.id,
+    allowedMentions: { parse: [] },
+  });
+}
+
+function buildWarnRulesMenu(guild, userId, cfg = null, page = 0) {
+  cfg = cfg || DB.getConfig(guild.id) || {};
+  const rules = (Array.isArray(cfg.mod_warn_thresholds) ? [...cfg.mod_warn_thresholds] : [])
+    .sort((a, b) => a.count - b.count);
+  const perPage = 5;
+  const totalPages = Math.max(1, Math.ceil(rules.length / perPage));
+  const safePage = Math.max(0, Math.min(totalPages - 1, page));
+  const slice = rules.slice(safePage * perPage, safePage * perPage + perPage);
+
+  const body = slice.length
+    ? slice.map((r, i) => `${numBadge(cfg, i + 1)} **${r.count} warn(s)** → **${r.action}**${r.duration_ms ? ` *(${fmtDuration(r.duration_ms)})*` : ''}`).join('\n')
+    : '*No warn escalation rules configured yet.*';
+
+  const prevBtn = new ButtonBuilder()
+    .setCustomId(`zmenu:warnpg:${userId}:${Math.max(0, safePage - 1)}`)
+    .setStyle(ButtonStyle.Secondary)
+    .setDisabled(safePage === 0);
+  const prevEm = getButtonEmoji(cfg, 'prevArrow', '◀');
+  if (prevEm) try { prevBtn.setEmoji(prevEm); } catch (_) { prevBtn.setLabel('<'); }
+
+  const nextBtn = new ButtonBuilder()
+    .setCustomId(`zmenu:warnpg:${userId}:${Math.min(totalPages - 1, safePage + 1)}`)
+    .setStyle(ButtonStyle.Secondary)
+    .setDisabled(safePage >= totalPages - 1);
+  const nextEm = getButtonEmoji(cfg, 'nextArrow', '▶');
+  if (nextEm) try { nextBtn.setEmoji(nextEm); } catch (_) { nextBtn.setLabel('>'); }
+
+  const inner = [
+    v2Text(`${getEmoji(cfg, 'modWarn')}   **Warn Escalation Rules**`),
+    v2Text(`-# ${rules.length}/25 rules${totalPages > 1 ? ` · page ${safePage + 1}/${totalPages}` : ''}`),
+    v2Separator(true, 1),
+    v2Text(body),
+    v2Separator(true, 1),
     new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId(`zmenu:back:${userId}:security`).setLabel('Back').setStyle(ButtonStyle.Danger)
+      prevBtn,
+      new ButtonBuilder().setCustomId(`zmenu:warnadd:${userId}`).setLabel('Add').setStyle(ButtonStyle.Secondary),
+      makeBackButton(`zmenu:back:${userId}:moderation`),
+      new ButtonBuilder().setCustomId(`zmenu:warnrm:${userId}`).setLabel('Remove').setStyle(ButtonStyle.Secondary).setDisabled(!rules.length),
+      nextBtn,
     ).toJSON(),
   ];
-  return v2Payload([v2Container(inner, getEmbedColor(cfg))], { guildId: guild.id });
+
+  return v2Payload([v2Container(inner, getEmbedColor(cfg))], {
+    guildId: guild.id,
+    allowedMentions: { parse: [] },
+  });
+}
+
+function buildSecuritySubMenu(guild, userId, cfg, kind) {
+  const sub = require('./bleedSubMenus');
+  if (kind === 'antinuke') return sub.buildAntinukeMenu(guild, userId, cfg);
+  if (kind === 'antiraid') return sub.buildAntiraidMenu(guild, userId, cfg);
+  return sub.buildFilterMenu(guild, userId, cfg);
 }
 
 function buildRoleStyleMenu(guild, userId, cfg, roleId = null) {
@@ -548,11 +689,7 @@ async function handleBleedMenuInteraction(interaction) {
         if (id !== gid) cur.add(id);
       }
       const nextArr = [...cur].slice(0, meta.max);
-      const field = kind === 'admins' ? 'setup_admin_role_ids'
-        : kind === 'immune' ? 'mod_immune_role_ids'
-          : kind === 'joinroles' ? 'join_role_ids'
-            : 'antinuke_whitelist_ids';
-      DB.setConfigField(gid, field, nextArr);
+      saveListItems(gid, kind, nextArr);
       await interaction.update(buildPaginatedListMenu(interaction.guild, uid, DB.getConfig(gid), kind, 0)).catch(async () => {
         await replyV2(interaction, v2Notice(`${check}   updated **${meta.title}** (${nextArr.length} total).`), { ephemeral: true });
       });
@@ -564,13 +701,34 @@ async function handleBleedMenuInteraction(interaction) {
       const meta = LIST_CONFIG[kind];
       const toRemove = new Set(interaction.fields.getStringSelectValues('remove_ids') || []);
       const nextArr = getListItems(cfg, kind).filter(id => !toRemove.has(id));
-      const field = kind === 'admins' ? 'setup_admin_role_ids'
-        : kind === 'immune' ? 'mod_immune_role_ids'
-          : kind === 'joinroles' ? 'join_role_ids'
-            : 'antinuke_whitelist_ids';
-      DB.setConfigField(gid, field, nextArr);
+      saveListItems(gid, kind, nextArr);
       await interaction.update(buildPaginatedListMenu(interaction.guild, uid, DB.getConfig(gid), kind, 0)).catch(async () => {
         await replyV2(interaction, v2Notice(`${check}   removed **${toRemove.size}** entry(s) from **${meta.title}**.`), { ephemeral: true });
+      });
+      return true;
+    }
+
+    if (action === 'mwarnrule') {
+      const count = Math.max(1, Math.min(25, parseInt(interaction.fields.getTextInputValue('warns'), 10) || 3));
+      const pun = interaction.fields.getStringSelectValues('punishment')?.[0] || 'mute';
+      const durStr = (interaction.fields.getTextInputValue('duration') || '').trim();
+      const { parseDuration } = require('../utils');
+      const durMs = durStr ? parseDuration(durStr) : (pun === 'mute' ? 3600_000 : null);
+      const cur = Array.isArray(cfg.mod_warn_thresholds) ? [...cfg.mod_warn_thresholds] : [];
+      const next = [...cur.filter(r => r.count !== count), { count, action: pun, ...(durMs ? { duration_ms: durMs } : {}) }];
+      DB.setConfigField(gid, 'mod_warn_thresholds', next);
+      await interaction.update(buildWarnRulesMenu(interaction.guild, uid, DB.getConfig(gid), 0)).catch(async () => {
+        await replyV2(interaction, v2Notice(`${check}   saved warn rule: **${count} warn(s) → ${pun}**.`), { ephemeral: true });
+      });
+      return true;
+    }
+
+    if (action === 'mwarnrm') {
+      const counts = new Set((interaction.fields.getStringSelectValues('counts') || []).map(Number));
+      const next = (Array.isArray(cfg.mod_warn_thresholds) ? cfg.mod_warn_thresholds : []).filter(r => !counts.has(r.count));
+      DB.setConfigField(gid, 'mod_warn_thresholds', next);
+      await interaction.update(buildWarnRulesMenu(interaction.guild, uid, DB.getConfig(gid), 0)).catch(async () => {
+        await replyV2(interaction, v2Notice(`${check}   removed selected warn rule(s).`), { ephemeral: true });
       });
       return true;
     }
@@ -799,12 +957,28 @@ async function handleBleedMenuInteraction(interaction) {
       await interaction.update(buildServerLogsMenu(interaction.guild, interaction.user.id, DB.getConfig(gid))).catch(() => {});
       return true;
     }
+    if (action === 'jailchpick') {
+      DB.setConfigField(gid, 'mod_jail_channel_id', interaction.values?.[0] || undefined);
+      await interaction.update(buildJailConfigMenu(interaction.guild, interaction.user.id, DB.getConfig(gid))).catch(() => {});
+      return true;
+    }
+    if (action === 'appealchpick') {
+      DB.setConfigField(gid, 'mod_appeal_channel_id', interaction.values?.[0] || undefined);
+      await interaction.update(buildJailConfigMenu(interaction.guild, interaction.user.id, DB.getConfig(gid))).catch(() => {});
+      return true;
+    }
   }
 
   if (interaction.isRoleSelectMenu()) {
     if (action === 'logigroles') {
       DB.setConfigField(gid, 'logs_ignored_role_ids', (interaction.values || []).filter(id => id !== gid));
       await interaction.update(buildLogExemptionsPanel(interaction.guild, interaction.user.id, DB.getConfig(gid))).catch(() => {});
+      return true;
+    }
+    if (action === 'jailrolepick') {
+      const rid = interaction.values?.[0];
+      DB.setConfigField(gid, 'mod_jail_role_id', rid && rid !== gid ? rid : undefined);
+      await interaction.update(buildJailConfigMenu(interaction.guild, interaction.user.id, DB.getConfig(gid))).catch(() => {});
       return true;
     }
     if (action === 'rolesel') {
@@ -825,8 +999,12 @@ async function handleBleedMenuInteraction(interaction) {
   // Buttons
   if (interaction.isButton()) {
     if (action === 'back') {
-      const cat = parts[3] || state.cat || 'moderation';
-      await interaction.update(buildServerSettingsMenu(interaction.guild, interaction.user.id, cfg, cat)).catch(() => {});
+      const dest = parts[3] || state.cat || 'moderation';
+      const sub = require('./bleedSubMenus');
+      if (dest === 'antinuke') { await interaction.update(sub.buildAntinukeMenu(interaction.guild, interaction.user.id, cfg)).catch(() => {}); return true; }
+      if (dest === 'antiraid') { await interaction.update(sub.buildAntiraidMenu(interaction.guild, interaction.user.id, cfg)).catch(() => {}); return true; }
+      if (dest === 'leveling') { await interaction.update(sub.buildLevelsMenu(interaction.guild, interaction.user.id, cfg)).catch(() => {}); return true; }
+      await interaction.update(buildServerSettingsMenu(interaction.guild, interaction.user.id, cfg, dest)).catch(() => {});
       return true;
     }
     if (action === 'pg') {
@@ -932,6 +1110,11 @@ async function handleBleedMenuInteraction(interaction) {
     }
     if (action === 'toggle') {
       const field = parts[3];
+      if (field === 'join_roles_include_bots') {
+        DB.setConfigField(gid, 'join_roles_include_bots', !Boolean(cfg.join_roles_include_bots));
+        await interaction.update(buildPaginatedListMenu(interaction.guild, interaction.user.id, DB.getConfig(gid), 'joinroles', 0)).catch(() => {});
+        return true;
+      }
       if (field === 'raid_now') {
         if (isAntiRaidActive(gid)) await deactivateRaidMode(interaction.guild, 'Lifted via Settings Menu', interaction.user.id);
         else await activateRaidMode(interaction.guild, 'Activated via Settings Menu');
@@ -944,8 +1127,49 @@ async function handleBleedMenuInteraction(interaction) {
       await interaction.update(buildSecuritySubMenu(interaction.guild, interaction.user.id, DB.getConfig(gid), secKind)).catch(() => {});
       return true;
     }
+    if (action === 'appdef') {
+      const k = parts[3];
+      const defaults = { ...(cfg.mod_appeal_defaults || {}), [k]: !Boolean(cfg.mod_appeal_defaults?.[k]) };
+      DB.setConfigField(gid, 'mod_appeal_defaults', defaults);
+      await interaction.update(buildJailConfigMenu(interaction.guild, interaction.user.id, DB.getConfig(gid))).catch(() => {});
+      return true;
+    }
+    if (action === 'warnpg') {
+      const page = parseInt(parts[3] || '0', 10) || 0;
+      await interaction.update(buildWarnRulesMenu(interaction.guild, interaction.user.id, cfg, page)).catch(() => {});
+      return true;
+    }
+    if (action === 'warnadd') {
+      const modal = new ModalBuilder().setCustomId(`zmenu:mwarnrule:${interaction.user.id}`).setTitle('Add / Update Warn Escalation');
+      modal.addLabelComponents(
+        new LabelBuilder().setLabel('Active Warnings Count (1-25)').setTextInputComponent(new TextInputBuilder().setCustomId('warns').setStyle(TextInputStyle.Short).setValue('3')),
+        new LabelBuilder().setLabel('Automatic Punishment').setStringSelectMenuComponent(new StringSelectMenuBuilder().setCustomId('punishment').addOptions(
+          { label: 'Mute', value: 'mute', default: true },
+          { label: 'Jail', value: 'jail' },
+          { label: 'Kick', value: 'kick' },
+          { label: 'Ban', value: 'ban' },
+        )),
+        new LabelBuilder().setLabel('Duration (optional, e.g. 1h, 1d)').setTextInputComponent(new TextInputBuilder().setCustomId('duration').setStyle(TextInputStyle.Short).setRequired(false).setValue('1h'))
+      );
+      await interaction.showModal(modal);
+      return true;
+    }
+    if (action === 'warnrm') {
+      const rules = (Array.isArray(cfg.mod_warn_thresholds) ? [...cfg.mod_warn_thresholds] : []).sort((a, b) => a.count - b.count);
+      const modal = new ModalBuilder().setCustomId(`zmenu:mwarnrm:${interaction.user.id}`).setTitle('Remove Warn Escalation Rule');
+      modal.addLabelComponents(
+        new LabelBuilder().setLabel('Select Rule(s) to Remove').setStringSelectMenuComponent(
+          new StringSelectMenuBuilder().setCustomId('counts').setMinValues(1).setMaxValues(Math.min(25, rules.length)).addOptions(
+            rules.slice(0, 25).map(r => ({ label: `${r.count} warn(s) → ${r.action}`, value: String(r.count) }))
+          )
+        )
+      );
+      await interaction.showModal(modal);
+      return true;
+    }
     if (action === 'open') {
       const key = parts[3];
+      const sub = require('./bleedSubMenus');
       if (key === 'logs_menu') { await interaction.update(buildServerLogsMenu(interaction.guild, interaction.user.id, cfg)).catch(() => {}); return true; }
       if (key === 'logs_exempt') { await interaction.update(buildLogExemptionsPanel(interaction.guild, interaction.user.id, cfg)).catch(() => {}); return true; }
       if (key === 'log_actions') {
@@ -953,17 +1177,28 @@ async function handleBleedMenuInteraction(interaction) {
         await interaction.reply({ ...v2Payload([v2Container([v2Text('**Select Mod Log Channel**'), new ActionRowBuilder().addComponents(chSel).toJSON()], getEmbedColor(cfg))], { guildId: gid }), ephemeral: true }).catch(() => {});
         return true;
       }
+      if (key === 'jail_menu' || key === 'appeals') { await interaction.update(buildJailConfigMenu(interaction.guild, interaction.user.id, cfg)).catch(() => {}); return true; }
+      if (key === 'warn_rules') { await interaction.update(buildWarnRulesMenu(interaction.guild, interaction.user.id, cfg, 0)).catch(() => {}); return true; }
+      if (key === 'list_staff') { await interaction.update(buildPaginatedListMenu(interaction.guild, interaction.user.id, cfg, 'staff', 0)).catch(() => {}); return true; }
       if (key === 'list_admins') { await interaction.update(buildPaginatedListMenu(interaction.guild, interaction.user.id, cfg, 'admins', 0)).catch(() => {}); return true; }
       if (key === 'list_immune') { await interaction.update(buildPaginatedListMenu(interaction.guild, interaction.user.id, cfg, 'immune', 0)).catch(() => {}); return true; }
       if (key === 'list_joinroles') { await interaction.update(buildPaginatedListMenu(interaction.guild, interaction.user.id, cfg, 'joinroles', 0)).catch(() => {}); return true; }
       if (key === 'list_antinuke') { await interaction.update(buildPaginatedListMenu(interaction.guild, interaction.user.id, cfg, 'antinuke', 0)).catch(() => {}); return true; }
-      if (key === 'antinuke' || key === 'antiraid' || key === 'filters') { await interaction.update(buildSecuritySubMenu(interaction.guild, interaction.user.id, cfg, key === 'filters' ? 'filter' : key)).catch(() => {}); return true; }
+      if (key === 'antinuke') { await interaction.update(sub.buildAntinukeMenu(interaction.guild, interaction.user.id, cfg)).catch(() => {}); return true; }
+      if (key === 'antiraid') { await interaction.update(sub.buildAntiraidMenu(interaction.guild, interaction.user.id, cfg)).catch(() => {}); return true; }
+      if (key === 'filters') { await interaction.update(sub.buildFilterMenu(interaction.guild, interaction.user.id, cfg)).catch(() => {}); return true; }
+      if (key === 'welcome_menu') { await interaction.update(sub.buildWelcomeMenu(interaction.guild, interaction.user.id, cfg)).catch(() => {}); return true; }
+      if (key === 'leveling_menu') { await interaction.update(sub.buildLevelsMenu(interaction.guild, interaction.user.id, cfg)).catch(() => {}); return true; }
+      if (key === 'fakeperms_menu') { await interaction.update(sub.buildFakePermsMenu(interaction.guild, interaction.user.id, cfg)).catch(() => {}); return true; }
+      if (key === 'access_menu') { await interaction.update(sub.buildCommandAccessMenu(interaction.guild, interaction.user.id, cfg)).catch(() => {}); return true; }
+      if (key === 'templates_menu') { await interaction.update(sub.buildTemplatesMenu(interaction.guild, interaction.user.id, cfg)).catch(() => {}); return true; }
+      if (key === 'ignores_menu') { await interaction.update(sub.buildIgnoresMenu(interaction.guild, interaction.user.id, cfg)).catch(() => {}); return true; }
       if (key === 'customize_menu') { await interaction.update(buildBotCustomizeMenu(interaction.guild, interaction.user.id, cfg)).catch(() => {}); return true; }
       if (key === 'namestyle_studio') { await interaction.reply({ ...buildNameStyleStudioMessage(interaction.guild, interaction.user.id, cfg), ephemeral: true }).catch(() => {}); return true; }
       if (key === 'role_style') { await interaction.update(buildRoleStyleMenu(interaction.guild, interaction.user.id, cfg, state.selectedRoleId)).catch(() => {}); return true; }
       if (key === 'staff_actions') {
         const { buildStaffActionsPanel } = require('./moderation');
-        await interaction.reply({ ...v2Payload(buildStaffActionsPanel(cfg), { guildId: gid }), ephemeral: true }).catch(() => {});
+        await interaction.reply({ ...v2Payload(buildStaffActionsPanel(interaction.guild, cfg, interaction.user.id), { guildId: gid }), ephemeral: true, allowedMentions: { parse: [] } }).catch(() => {});
         return true;
       }
       if (key === 'staff_mod_roles') {
@@ -985,35 +1220,6 @@ async function handleBleedMenuInteraction(interaction) {
           new LabelBuilder().setLabel('Jail Channel').setChannelSelectMenuComponent(new ChannelSelectMenuBuilder().setCustomId('jailch').setRequired(false).setChannelTypes(ChannelType.GuildText))
         );
         await interaction.showModal(modal);
-        return true;
-      }
-      if (key === 'welcome_menu') {
-        const modal = new ModalBuilder().setCustomId(`zmenu:mwelcome:${interaction.user.id}`).setTitle('Welcome Settings');
-        modal.addLabelComponents(
-          new LabelBuilder().setLabel('Welcome Channel').setChannelSelectMenuComponent(new ChannelSelectMenuBuilder().setCustomId('channel').setRequired(false).setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)),
-          new LabelBuilder().setLabel('Auto-Delete When Member Leaves').setStringSelectMenuComponent(new StringSelectMenuBuilder().setCustomId('delete_mode').setRequired(true).addOptions(
-            { label: 'Always delete on leave', value: 'always', default: cfg.welcome_delete_mode === 'always' },
-            { label: 'Delete if left within 24h', value: '24h', default: !cfg.welcome_delete_mode || cfg.welcome_delete_mode === '24h' },
-            { label: 'Never auto-delete', value: 'never', default: cfg.welcome_delete_mode === 'never' },
-          )),
-          new LabelBuilder().setLabel('Custom Welcome JSON (optional)').setTextInputComponent(new TextInputBuilder().setCustomId('json').setStyle(TextInputStyle.Paragraph).setRequired(false).setPlaceholder('Leave empty to keep current'))
-        );
-        await interaction.showModal(modal);
-        return true;
-      }
-      if (key === 'leveling_menu') {
-        const lv = getLevelSettings(cfg);
-        const modal = new ModalBuilder().setCustomId(`zmenu:mleveling:${interaction.user.id}`).setTitle('Leveling Settings');
-        modal.addLabelComponents(
-          new LabelBuilder().setLabel('Level-Up Announce Channel').setChannelSelectMenuComponent(new ChannelSelectMenuBuilder().setCustomId('channel').setRequired(false).setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)),
-          new LabelBuilder().setLabel('XP per Message').setTextInputComponent(new TextInputBuilder().setCustomId('msg_xp').setStyle(TextInputStyle.Short).setValue(String(lv.msgXp))),
-          new LabelBuilder().setLabel('XP per 5-Min Voice').setTextInputComponent(new TextInputBuilder().setCustomId('vc_xp').setStyle(TextInputStyle.Short).setValue(String(lv.vcXp)))
-        );
-        await interaction.showModal(modal);
-        return true;
-      }
-      if (key === 'appeals') {
-        await replyV2(interaction, v2Notice(`use \`/conf mod appeals\` or the Web Dashboard (\`/dashboard\`) to configure appeal channels & defaults.`), { ephemeral: true });
         return true;
       }
     }
@@ -1101,11 +1307,19 @@ async function handleBleedMenuInteraction(interaction) {
 module.exports = {
   LOG_GROUPS,
   LIST_CONFIG,
+  makeEditButton,
+  makeToggleButton,
+  makeViewButton,
+  makeBackButton,
+  numBadge,
+  getMenuState,
   buildServerSettingsMenu,
   buildServerLogsMenu,
   buildNewLogGroupPanel,
   buildLogExemptionsPanel,
   buildPaginatedListMenu,
+  buildJailConfigMenu,
+  buildWarnRulesMenu,
   buildRoleStyleMenu,
   handleBleedMenuInteraction,
 };

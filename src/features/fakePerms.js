@@ -228,6 +228,9 @@ function mutateTargetFakePerms(guildId, targetKind, targetId, mode, permList) {
     for (const p of permList) current.add(p);
   } else if (mode === 'remove') {
     for (const p of permList) current.delete(p);
+  } else if (mode === 'set') {
+    current.clear();
+    for (const p of permList) current.add(p);
   } else if (mode === 'clear') {
     current.clear();
   }
@@ -327,6 +330,12 @@ async function handleFakePermAction({ target, guild, actor, mode, targetRole, ta
       ? { kind: 'user', id: targetUser.id, mention: `<@${targetUser.id}>`, name: targetUser.tag || targetUser.id }
       : null;
 
+  if (mode === 'menu' || (mode === 'list' && !chosen)) {
+    const { buildFakePermsMenu } = require('./bleedSubMenus');
+    const actorId = target?.user?.id || target?.author?.id || actor?.id;
+    return target.reply({ ...buildFakePermsMenu(guild, actorId, cfg, 0), allowedMentions: { parse: [] } }).catch(() => {});
+  }
+
   if (mode === 'list') {
     return replyV2(target, buildFakePermOverview(guild, cfg, chosen), { ephemeral: false });
   }
@@ -406,7 +415,8 @@ async function handleFakePermPrefix(client, message, args, cfg) {
   const mode = ['add', 'grant', 'give'].includes(sub) ? 'add'
     : ['remove', 'rem', 'revoke', 'del', 'delete'].includes(sub) ? 'remove'
       : ['clear', 'reset'].includes(sub) ? 'clear'
-        : 'list';
+        : ['menu', 'config'].includes(sub) ? 'menu'
+          : 'list';
 
   // Resolve target role or user from remaining args or mentions
   const rest = mode === 'list' && !['list', 'show'].includes(sub) ? args : args.slice(1);

@@ -29,8 +29,14 @@ const {
   buildNameStyleStudioMessage, buildBotCustomizeMenu, handleCustomizeInteraction, buildCustomizeViewPanel,
 } = require('../features/botCustomize');
 const {
-  buildServerSettingsMenu, buildServerLogsMenu, buildRoleStyleMenu, handleBleedMenuInteraction,
+  buildServerSettingsMenu, buildServerLogsMenu, buildPaginatedListMenu,
+  buildJailConfigMenu, buildWarnRulesMenu, buildRoleStyleMenu, handleBleedMenuInteraction,
 } = require('../features/bleedMenus');
+const {
+  buildAntinukeMenu, buildAntiraidMenu, buildFilterMenu, buildFakePermsMenu,
+  buildCommandAccessMenu, buildLevelsMenu, buildWelcomeMenu, buildTemplatesMenu,
+  buildIgnoresMenu, handleBleedSubMenuInteraction,
+} = require('../features/bleedSubMenus');
 const {
   downloadAttachmentText, downloadAttachmentBuffer, parseTemplateInput,
   handleTemplateSlash, handleTemplateAutocomplete, handleTemplateModalSubmit,
@@ -241,10 +247,15 @@ function buildSlashCommands(cfg = null) {
         .setName('test')
         .setDescription('Preview the configured welcome message in this channel')
       )
+      .addSubcommand(s => s
+        .setName('menu')
+        .setDescription('Open interactive Bleed-style Welcome & Join Roles menu')
+      )
     )
     .addSubcommandGroup(g => g
       .setName('joinrole')
       .setDescription('Auto-assign role(s) when members join the server')
+      .addSubcommand(s => s.setName('menu').setDescription('Open interactive paginated Join Roles menu'))
       .addSubcommand(s => s
         .setName('add')
         .setDescription('Add a role to automatically give new members on join')
@@ -307,12 +318,20 @@ function buildSlashCommands(cfg = null) {
       )
       .addSubcommand(s => s
         .setName('status')
-        .setDescription('View current Anti-Nuke protection settings & whitelist')
+        .setDescription('Open interactive Antinuke menu & view whitelist')
+      )
+      .addSubcommand(s => s
+        .setName('menu')
+        .setDescription('Open interactive Bleed-style Antinuke menu')
       )
     )
     .addSubcommandGroup(g => g
       .setName('antiraid')
       .setDescription('Bleed-style Anti-Raid mass-join & account-age protection (Admin+)')
+      .addSubcommand(s => s
+        .setName('menu')
+        .setDescription('Open interactive Bleed-style Antiraid menu')
+      )
       .addSubcommand(s => s
         .setName('status')
         .setDescription('View current Anti-Raid settings, raid state & whitelist')
@@ -375,7 +394,8 @@ function buildSlashCommands(cfg = null) {
       { name: 'Tickets & Web', value: 'tickets' },
       { name: 'Say & Templates', value: 'templates' },
       { name: 'Setup', value: 'setup' },
-    ));
+    ))
+    .addStringOption(o => o.setName('command').setDescription('Inspect a specific command (syntax, example & required permission)'));
 
   const say = new SlashCommandBuilder()
     .setName('say')
@@ -438,6 +458,7 @@ function buildSlashCommands(cfg = null) {
       .setDescription('Download the raw saved JSON of a template')
       .addStringOption(o => o.setName('name').setDescription('Template name').setRequired(true).setAutocomplete(true))
     )
+    .addSubcommand(s => s.setName('menu').setDescription('Open interactive Bleed-style Templates menu'))
     .addSubcommand(s => s.setName('list').setDescription('List all saved templates'))
     .addSubcommand(s => s
       .setName('delete')
@@ -453,6 +474,10 @@ function buildSlashCommands(cfg = null) {
   const levelCmd = new SlashCommandBuilder()
     .setName('level')
     .setDescription('Text & 5-minute voice leveling, leaderboard & settings')
+    .addSubcommand(s => s
+      .setName('menu')
+      .setDescription('Open interactive Bleed-style Levels & Role Rewards menu (Admin+)')
+    )
     .addSubcommand(s => s
       .setName('view')
       .setDescription('View your (or another member\'s) level, chat & voice progress')
@@ -532,11 +557,13 @@ function buildSlashCommands(cfg = null) {
         { name: 'Enable', value: 'enable' },
       ))
     )
+    .addSubcommand(s => s.setName('menu').setDescription('Open interactive Bleed-style Channel Ignores menu'))
     .addSubcommand(s => s.setName('list').setDescription('List all ignored channels'));
 
   const accessCmd = new SlashCommandBuilder()
     .setName('access')
     .setDescription('Grant or revoke role access to utility commands (Admin+)')
+    .addSubcommand(s => s.setName('menu').setDescription('Open interactive Command Access menu'))
     .addSubcommand(s => s
       .setName('grant')
       .setDescription('Allow a role to use a command')
@@ -563,6 +590,7 @@ function buildSlashCommands(cfg = null) {
   const filterCmd = new SlashCommandBuilder()
     .setName('filter')
     .setDescription('Bleed-style Auto-Filter, Scam Filters & Exemptions (Admin+)')
+    .addSubcommand(s => s.setName('menu').setDescription('Open interactive Bleed-style Auto-mod & Filters menu'))
     .addSubcommand(s => s.setName('status').setDescription('View active filter modules, auto-action config & exemptions'))
     .addSubcommand(s => s
       .setName('add')
@@ -651,6 +679,7 @@ function buildSlashCommands(cfg = null) {
   const fakePermCmd = new SlashCommandBuilder()
     .setName('fakeperm')
     .setDescription('Manage Bleed-style bot-only Fake Permissions for roles/users (Owner only)')
+    .addSubcommand(s => s.setName('menu').setDescription('Open interactive Bleed-style Fake Permissions menu'))
     .addSubcommand(s => s
       .setName('add')
       .setDescription('Grant one or more fake permissions to a role or user')
@@ -965,22 +994,11 @@ async function handleSetupSlash(interaction) {
       return replyV2(interaction, v2Notice(`${cross}   only the **server owner** or **bot owner** can manage Anti-Nuke security.`), { ephemeral: true });
     }
 
-    if (sub === 'status') {
-      const s = getAntiNukeSettings(cfg);
-      const wlUsers = s.whitelistIds.length ? s.whitelistIds.map(id => `<@${id}>`).join(' ') : '*none*';
-      const wlRoles = s.whitelistRoles.length ? s.whitelistRoles.map(id => `<@&${id}>`).join(' ') : '*none*';
-      return replyV2(interaction, v2Panel({
-        title: `${getEmoji(cfg, 'modShield')}   **anti-nuke protection**`,
-        body:
-          `**status**  ·  ${s.enabled ? `${check} active` : `${cross} disabled`}\n` +
-          `**trigger**  ·  \`${s.threshold}\` actions in \`${Math.round(s.windowMs / 1000)}s\` *(mass ban, mass kick, role del, channel del)*\n` +
-          `**punishment**  ·  **${s.punishment}**  |  **auto-revert**  ·  \`${s.revert ? 'on' : 'off'}\`  |  **dm owner**  ·  \`${s.dmOwner ? 'yes' : 'no'}\`\n` +
-          `**alert channel**  ·  ${s.logChannelId ? `<#${s.logChannelId}>` : '*actions log not set*'}\n\n` +
-          `**whitelisted users/bots**  ·  ${wlUsers}\n` +
-          `**whitelisted roles**  ·  ${wlRoles}`,
-        footer: 'server owner & bot owner are always exempt · drag Zuko role above admin bots',
-        accentColor: getEmbedColor(cfg),
-      }), { ephemeral: true, allowedMentions: { parse: [] } });
+    if (sub === 'status' || sub === 'menu') {
+      return interaction.reply({
+        ...buildAntinukeMenu(interaction.guild, interaction.user.id, cfg),
+        allowedMentions: { parse: [] },
+      }).catch(() => {});
     }
 
     if (sub === 'config') {
@@ -991,6 +1009,13 @@ async function handleSetupSlash(interaction) {
       const logCh = interaction.options.getChannel('log_channel');
       const revert = interaction.options.getBoolean('revert');
       const dmOwner = interaction.options.getBoolean('dm_owner');
+
+      if (enabled === null && threshold === null && windowSec === null && !punishment && !logCh && revert === null && dmOwner === null) {
+        return interaction.reply({
+          ...buildAntinukeMenu(interaction.guild, interaction.user.id, cfg),
+          allowedMentions: { parse: [] },
+        }).catch(() => {});
+      }
 
       if (enabled !== null) DB.setConfigField(gid, 'antinuke_enabled', enabled);
       if (threshold !== null) DB.setConfigField(gid, 'antinuke_threshold', threshold);
@@ -1051,6 +1076,13 @@ async function handleSetupSlash(interaction) {
   }
 
   if (group === 'welcome') {
+    if (sub === 'menu') {
+      return interaction.reply({
+        ...buildWelcomeMenu(interaction.guild, interaction.user.id, cfg),
+        allowedMentions: { parse: [] },
+      }).catch(() => {});
+    }
+
     if (sub === 'toggle') {
       const curEnabled = cfg?.welcome_enabled !== false;
       const opt = interaction.options.getBoolean('enabled');
@@ -1217,6 +1249,13 @@ async function handleSetupSlash(interaction) {
       }), { ephemeral: true, allowedMentions: { parse: [] } });
     }
 
+    if (sub === 'menu' || sub === 'list') {
+      return interaction.reply({
+        ...buildPaginatedListMenu(interaction.guild, interaction.user.id, cfg, 'joinroles', 0),
+        allowedMentions: { parse: [] },
+      }).catch(() => {});
+    }
+
     if (sub === 'clear') {
       DB.setConfigField(gid, 'join_role_ids', []);
       return replyV2(interaction, v2Notice(`${check}   cleared all auto join roles.`));
@@ -1281,6 +1320,12 @@ async function handleSetupSlash(interaction) {
   if (!group && sub === 'staff-role') {
     const clear = interaction.options.getBoolean('clear');
     const role = interaction.options.getRole('role');
+    if (!clear && !role) {
+      return interaction.reply({
+        ...buildPaginatedListMenu(interaction.guild, interaction.user.id, cfg, 'staff', 0),
+        allowedMentions: { parse: [] },
+      }).catch(() => {});
+    }
     if (clear) {
       DB.setConfigField(gid, 'staff_role_id', undefined);
       return replyV2(interaction, v2Notice(`${check}   cleared the **staff role**.`), { ephemeral: true });
@@ -1459,6 +1504,7 @@ async function handleSlashInteraction(client, interaction) {
   }
 
   if (interaction.isModalSubmit()) {
+    if (await handleBleedSubMenuInteraction(interaction)) return;
     if (await handleBleedMenuInteraction(interaction)) return;
     if (await handleCustomizeInteraction(interaction)) return;
     if (await handleTicketModal(interaction)) return;
@@ -1469,6 +1515,7 @@ async function handleSlashInteraction(client, interaction) {
   }
 
   if (interaction.isStringSelectMenu()) {
+    if (await handleBleedSubMenuInteraction(interaction)) return;
     if (await handleBleedMenuInteraction(interaction)) return;
     if (await handleCustomizeInteraction(interaction)) return;
     if (await handleTicketSelect(interaction)) return;
@@ -1476,11 +1523,13 @@ async function handleSlashInteraction(client, interaction) {
   }
 
   if (interaction.isChannelSelectMenu() || interaction.isRoleSelectMenu() || interaction.isUserSelectMenu()) {
+    if (await handleBleedSubMenuInteraction(interaction)) return;
     if (await handleBleedMenuInteraction(interaction)) return;
     return;
   }
 
   if (interaction.isButton()) {
+    if (await handleBleedSubMenuInteraction(interaction)) return;
     if (await handleBleedMenuInteraction(interaction)) return;
     if (await handleCustomizeInteraction(interaction)) return;
     if (await handleTicketButton(interaction)) return;
@@ -1573,6 +1622,15 @@ async function handleSlashInteraction(client, interaction) {
       }).catch(() => {});
     }
 
+    if (sub === 'menu') {
+      if (!isOwnerOrAdmin(interaction.member)) {
+        return replyV2(interaction, v2Notice(`${cross}   only admins or the server owner can configure leveling.`), { ephemeral: true });
+      }
+      return interaction.reply({
+        ...buildLevelsMenu(interaction.guild, interaction.user.id, cfg),
+        allowedMentions: { parse: [] },
+      }).catch(() => {});
+    }
     if (sub === 'view') {
       return replyV2(interaction, buildCustomizeViewPanel(interaction.guild, cfg, interaction.user.id), { allowedMentions: { parse: [] } });
     }
@@ -1697,7 +1755,8 @@ async function handleSlashInteraction(client, interaction) {
       return replyV2(interaction, v2Notice(`${cross}   only staff, admins, or authorized roles can view the help menu.`), { ephemeral: true });
     }
     const category = interaction.options.getString('category') || 'moderation';
-    return sendHelpMenu(interaction, interaction.user.id, client, category);
+    const commandQuery = interaction.options.getString('command');
+    return sendHelpMenu(interaction, interaction.user.id, client, category, commandQuery);
   }
 
   if (cmd === 'conf') return handleSetupSlash(interaction);
@@ -1754,7 +1813,18 @@ async function handleSlashInteraction(client, interaction) {
     return replyV2(interaction, v2Notice(`${check}   sent in <#${ch.id}>.`), { ephemeral: true });
   }
 
-  if (cmd === 'template') return handleTemplateSlash(interaction);
+  if (cmd === 'template') {
+    if (subCmd === 'menu' || subCmd === 'list') {
+      if (!hasCommandAccess(interaction.member, cfg, 'template')) {
+        return replyV2(interaction, v2Notice(`${cross}   you don't have permission to use \`/template\`.`), { ephemeral: true });
+      }
+      return interaction.reply({
+        ...buildTemplatesMenu(interaction.guild, interaction.user.id, cfg, 0),
+        allowedMentions: { parse: [] },
+      }).catch(() => {});
+    }
+    return handleTemplateSlash(interaction);
+  }
 
   if (cmd === 'whois') {
     if (!hasCommandAccess(interaction.member, cfg, 'whois')) {
@@ -1776,6 +1846,15 @@ async function handleSlashInteraction(client, interaction) {
       }).catch(() => {});
     }
 
+    if (sub === 'menu') {
+      if (!isOwnerOrAdmin(interaction.member)) {
+        return replyV2(interaction, v2Notice(`${cross}   only admins or the server owner can configure leveling.`), { ephemeral: true });
+      }
+      return interaction.reply({
+        ...buildLevelsMenu(interaction.guild, interaction.user.id, cfg),
+        allowedMentions: { parse: [] },
+      }).catch(() => {});
+    }
     if (sub === 'view') {
       const targetUser = interaction.options.getUser('user') || interaction.user;
       const targetMember = targetUser.id === interaction.user.id
@@ -1854,6 +1933,12 @@ async function handleSlashInteraction(client, interaction) {
       const level5Role = interaction.options.getRole('level5_role');
       const clearLevel5Role = interaction.options.getBoolean('clear_level5_role');
       const doSync = interaction.options.getBoolean('sync');
+      if (enabled === null && voiceEnabled === null && cd === null && msgXp === null && vcXp === null && vcInt === null && ignoreCmds === null && vcIgnoreDeaf === null && vcNonAlone === null && !level5Role && !clearLevel5Role && !doSync) {
+        return interaction.reply({
+          ...buildLevelsMenu(interaction.guild, interaction.user.id, cfg),
+          allowedMentions: { parse: [] },
+        }).catch(() => {});
+      }
       const notes = [];
 
       if (enabled !== null) {
@@ -1970,17 +2055,11 @@ async function handleSlashInteraction(client, interaction) {
       return replyV2(interaction, v2Notice(`${cross}   only admins or the owner can manage channel ignores.`), { ephemeral: true });
     }
     const sub = interaction.options.getSubcommand(true);
-    if (sub === 'list') {
-      const ignored = DB.getIgnoredChannels(gid);
-      const lines = Object.entries(IGNORE_CATEGORIES).map(([k, meta]) => {
-        const ids = ignored[k] || [];
-        return `**${meta.label}** (\`${k}\`)\n${ids.length ? ids.map(id => `<#${id}>`).join(', ') : '*none*'}`;
-      }).join('\n\n');
-      return replyV2(interaction, v2Panel({
-        title: `${getEmoji(cfg, 'modInfo')}   **channel ignores**`,
-        body: lines,
-        accentColor: getEmbedColor(cfg),
-      }), { ephemeral: true });
+    if (sub === 'menu' || sub === 'list') {
+      return interaction.reply({
+        ...buildIgnoresMenu(interaction.guild, interaction.user.id, cfg),
+        allowedMentions: { parse: [] },
+      }).catch(() => {});
     }
     const category = interaction.options.getString('category', true);
     const channel  = interaction.options.getChannel('channel', true);
@@ -1999,6 +2078,12 @@ async function handleSlashInteraction(client, interaction) {
       return replyV2(interaction, v2Notice(`${cross}   only admins or the server owner can manage role command access.`), { ephemeral: true });
     }
     const sub = interaction.options.getSubcommand(true);
+    if (sub === 'menu' || (sub === 'list' && !interaction.options.getString('command'))) {
+      return interaction.reply({
+        ...buildCommandAccessMenu(interaction.guild, interaction.user.id, cfg),
+        allowedMentions: { parse: [] },
+      }).catch(() => {});
+    }
     if (sub === 'list') {
       const filterCmd = interaction.options.getString('command')?.trim().toLowerCase();
       if (filterCmd && !GRANTABLE_COMMANDS[filterCmd]) {
@@ -2015,6 +2100,13 @@ async function handleSlashInteraction(client, interaction) {
         accentColor: getEmbedColor(cfg),
       }), { ephemeral: true, allowedMentions: { parse: [] } });
     }
+    if (sub === 'menu' || sub === 'list') {
+      return interaction.reply({
+        ...buildPaginatedListMenu(interaction.guild, interaction.user.id, cfg, 'joinroles', 0),
+        allowedMentions: { parse: [] },
+      }).catch(() => {});
+    }
+
     if (sub === 'clear') {
       const targetCmd = interaction.options.getString('command')?.trim().toLowerCase() || null;
       if (targetCmd && !GRANTABLE_COMMANDS[targetCmd]) {

@@ -141,6 +141,7 @@ function isAuthorized(member, cfg = null) {
   const c = resolveMemberCfg(member, cfg);
   if (isOwnerOrAdmin(member, c)) return true;
   if (c?.staff_role_id && memberHasRole(member, c.staff_role_id)) return true;
+  if (Array.isArray(c?.staff_role_ids) && c.staff_role_ids.some(rid => memberHasRole(member, rid))) return true;
   if (c?.mod_role_id && memberHasRole(member, c.mod_role_id)) return true;
   return false;
 }

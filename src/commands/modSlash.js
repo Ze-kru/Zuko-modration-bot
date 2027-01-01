@@ -8,6 +8,9 @@ const { parseDuration, fmtDuration, getEmoji, getEmbedColor, isOwner, isOwnerOrA
 const { v2ModPanel, v2Notice, replyV2 } = require('../v2');
 const { sendConfigView } = require('../configView');
 const {
+  buildServerSettingsMenu, buildPaginatedListMenu, buildJailConfigMenu, buildWarnRulesMenu, buildLogExemptionsPanel,
+} = require('../features/bleedMenus');
+const {
   BAN_DELETE_CHOICES, STAFF_ACTION_ORDER, STAFF_ACTION_META,
   getSetupAdminRoleIds, isModAdmin, getStaffModActions, buildStaffActionsPanel,
   isModAuthorized, isTargetImmune, replyNoModPerms, replyImmuneBlocked, resolveProofUrl, checkHierarchy,
@@ -99,6 +102,10 @@ function attachModAndLogSetupGroups(setupBuilder) {
       .addSubcommand(s => s
         .setName('view')
         .setDescription('View mod & logs config')
+      )
+      .addSubcommand(s => s
+        .setName('menu')
+        .setDescription('Open interactive Bleed-style Jail, Mutes & Appeals menu')
       )
       .addSubcommand(s => s
         .setName('jail-role')
@@ -195,6 +202,10 @@ function attachModAndLogSetupGroups(setupBuilder) {
       .setName('admin')
       .setDescription('Manage Zuko Admin roles')
       .addSubcommand(s => s
+        .setName('menu')
+        .setDescription('Open interactive paginated Admin Roles menu')
+      )
+      .addSubcommand(s => s
         .setName('add')
         .setDescription('Add Admin role')
         .addRoleOption(o => o.setName('role').setDescription('Role').setRequired(true))
@@ -255,12 +266,11 @@ async function handleSetupModAndLogsSlash(interaction, group, sub) {
       return replyV2(interaction, v2Notice(`${cross}   only the bot owner, server owner, or Discord Administrators can manage Zuko Admin roles.`), { ephemeral: true });
     }
     const current = getSetupAdminRoleIds(cfg);
-    if (sub === 'list') {
-      return replyV2(interaction, v2Notice(
-        current.length
-          ? `${shield}   **zuko admin roles (${current.length})**  ·  ${current.map(id => `<@&${id}>`).join(' ')}\n-# full moderation access + \`/conf action\` permission`
-          : `${shield}   no custom Zuko Admin roles configured (Discord Administrators & owners still have full access).`
-      ), { ephemeral: true, allowedMentions: { parse: [] } });
+    if (sub === 'menu' || sub === 'list') {
+      return interaction.reply({
+        ...buildPaginatedListMenu(interaction.guild, interaction.user.id, cfg, 'admins', 0),
+        allowedMentions: { parse: [] },
+      }).catch(() => {});
     }
     if (sub === 'clear') {
       DB.setConfigField(gid, 'setup_admin_role_ids', []);
@@ -289,8 +299,17 @@ async function handleSetupModAndLogsSlash(interaction, group, sub) {
   }
 
   if (group === 'mod') {
+    if (sub === 'menu') {
+      return interaction.reply({
+        ...buildJailConfigMenu(interaction.guild, interaction.user.id, cfg),
+        allowedMentions: { parse: [] },
+      }).catch(() => {});
+    }
     if (sub === 'view') {
-      return sendConfigView(interaction, interaction.user.id, gid, 'moderation');
+      return interaction.reply({
+        ...buildServerSettingsMenu(interaction.guild, interaction.user.id, cfg, 'moderation'),
+        allowedMentions: { parse: [] },
+      }).catch(() => {});
     }
     if (sub === 'jail-channel') {
       const clear = interaction.options.getBoolean('clear');
@@ -299,7 +318,12 @@ async function handleSetupModAndLogsSlash(interaction, group, sub) {
         DB.setConfigField(gid, 'mod_jail_channel_id', undefined);
         return replyV2(interaction, v2Notice(`${check}   cleared the jail channel.`));
       }
-      if (!ch) return replyV2(interaction, v2Notice(`${cross}   pick a \`channel\` or pass \`clear: True\`.`), { ephemeral: true });
+      if (!ch) {
+        return interaction.reply({
+          ...buildJailConfigMenu(interaction.guild, interaction.user.id, cfg),
+          allowedMentions: { parse: [] },
+        }).catch(() => {});
+      }
       DB.setConfigField(gid, 'mod_jail_channel_id', ch.id);
       return replyV2(interaction, v2Notice(`${check}   jail channel set to <#${ch.id}>.`));
     }
@@ -311,16 +335,10 @@ async function handleSetupModAndLogsSlash(interaction, group, sub) {
       const current = Array.isArray(cfg?.mod_warn_thresholds) ? [...cfg.mod_warn_thresholds] : [];
 
       if (action === 'list') {
-        const lines = current.length
-          ? current.sort((a, b) => a.count - b.count).map(r =>
-              `· **${r.count} warn(s)**  →  **${r.action}**${r.duration_ms ? ` *(${fmtDuration(r.duration_ms)})*` : ''}`
-            ).join('\n')
-          : '*no warn escalation rules configured.*';
-        return replyV2(interaction, v2ModPanel({
-          title: `${warn}   **warn auto-punishment thresholds**`,
-          body: lines,
-          accentColor: getEmbedColor(cfg),
-        }), { ephemeral: true });
+        return interaction.reply({
+          ...buildWarnRulesMenu(interaction.guild, interaction.user.id, cfg, 0),
+          allowedMentions: { parse: [] },
+        }).catch(() => {});
       }
       if (action === 'clear') {
         DB.setConfigField(gid, 'mod_warn_thresholds', []);
@@ -367,11 +385,10 @@ async function handleSetupModAndLogsSlash(interaction, group, sub) {
       const current = Array.isArray(cfg?.mod_immune_role_ids) ? [...cfg.mod_immune_role_ids] : [];
 
       if (action === 'list') {
-        return replyV2(interaction, v2Notice(
-          current.length
-            ? `${shield}   **moderation immune roles (${current.length})**  ·  ${current.map(id => `<@&${id}>`).join(' ')}`
-            : `${shield}   no moderation immune roles configured.`
-        ), { ephemeral: true, allowedMentions: { parse: [] } });
+        return interaction.reply({
+          ...buildPaginatedListMenu(interaction.guild, interaction.user.id, cfg, 'immune', 0),
+          allowedMentions: { parse: [] },
+        }).catch(() => {});
       }
       if (action === 'clear') {
         DB.setConfigField(gid, 'mod_immune_role_ids', []);
@@ -411,7 +428,27 @@ async function handleSetupModAndLogsSlash(interaction, group, sub) {
       DB.setConfigField(gid, field, undefined);
       return replyV2(interaction, v2Notice(`${check}   cleared the **${label}**.`));
     }
-    if (!role) return replyV2(interaction, v2Notice(`${cross}   pick a \`role\` or set \`clear: True\`.`), { ephemeral: true });
+    if (!role) {
+      if (sub === 'staff-role') {
+        return interaction.reply({
+          ...buildPaginatedListMenu(interaction.guild, interaction.user.id, cfg, 'staff', 0),
+          allowedMentions: { parse: [] },
+        }).catch(() => {});
+      }
+      if (sub === 'admin-role') {
+        return interaction.reply({
+          ...buildPaginatedListMenu(interaction.guild, interaction.user.id, cfg, 'admins', 0),
+          allowedMentions: { parse: [] },
+        }).catch(() => {});
+      }
+      if (['mute-role', 'jail-role', 'imute-role', 'rmute-role'].includes(sub)) {
+        return interaction.reply({
+          ...buildJailConfigMenu(interaction.guild, interaction.user.id, cfg),
+          allowedMentions: { parse: [] },
+        }).catch(() => {});
+      }
+      return replyV2(interaction, v2Notice(`${cross}   pick a \`role\` or set \`clear: True\`.`), { ephemeral: true });
+    }
     if (role.id === gid || role.managed) {
       return replyV2(interaction, v2Notice(`${cross}   choose a regular assignable role.`), { ephemeral: true });
     }
@@ -432,19 +469,10 @@ async function handleSetupModAndLogsSlash(interaction, group, sub) {
       const kindLabel = isRole ? 'role' : 'user';
 
       if (action === 'list') {
-        const modMap = cfg?.logs_ignored_user_mod_map || {};
-        const fallbackShow = Boolean(cfg?.logs_ignored_users_show_mod_actions);
-        const listBody = isRole
-          ? current.map(fmtMention).join(' ')
-          : current.map(id => {
-              const showMod = typeof modMap[id] === 'boolean' ? modMap[id] : fallbackShow;
-              return `▸ ${fmtMention(id)}  ·  mod actions: **${showMod ? 'shown' : 'hidden'}**`;
-            }).join('\n');
-        return replyV2(interaction, v2Notice(
-          current.length
-            ? `${getEmoji(cfg, 'modInfo')}   **log-ignored ${kindLabel}s (${current.length})**\n${listBody}`
-            : `${getEmoji(cfg, 'modInfo')}   no log-ignored ${kindLabel}s configured.`
-        ), { ephemeral: true, allowedMentions: { parse: [] } });
+        return interaction.reply({
+          ...buildLogExemptionsPanel(interaction.guild, interaction.user.id, cfg),
+          allowedMentions: { parse: [] },
+        }).catch(() => {});
       }
       if (action === 'clear') {
         DB.setConfigField(gid, field, []);

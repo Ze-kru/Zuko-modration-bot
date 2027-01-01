@@ -471,8 +471,9 @@ async function handleFilterSlash(interaction) {
   const cross = getEmoji(cfg, 'cross');
   const shield = getEmoji(cfg, 'modShield');
 
-  if (sub === 'status') {
-    return replyV2(interaction, buildFilterStatusPanel(guild, cfg), { ephemeral: true, allowedMentions: { parse: [] } });
+  if (sub === 'status' || sub === 'menu') {
+    const { buildFilterMenu } = require('./bleedSubMenus');
+    return interaction.reply({ ...buildFilterMenu(guild, interaction.user.id, cfg), allowedMentions: { parse: [] } }).catch(() => {});
   }
 
   if (sub === 'add') {
@@ -545,6 +546,11 @@ async function handleFilterSlash(interaction) {
     const capsPercent = interaction.options.getInteger('caps_percent');
     const mentionsLimit = interaction.options.getInteger('mentions_limit');
     const emojisLimit = interaction.options.getInteger('emojis_limit');
+
+    if (!action && !muteDurRaw && strikes === null && !strikeAction && spamCount === null && spamWindowSec === null && capsPercent === null && mentionsLimit === null && emojisLimit === null) {
+      const { buildFilterMenu } = require('./bleedSubMenus');
+      return interaction.reply({ ...buildFilterMenu(guild, interaction.user.id, cfg), allowedMentions: { parse: [] } }).catch(() => {});
+    }
 
     if (action) cfg = DB.setConfigField(guild.id, 'filter_action', action);
     if (muteDurRaw) {
@@ -624,7 +630,12 @@ async function handleFilterPrefix(message, args, cfg) {
   const cross = getEmoji(cfg, 'cross');
 
   if (sub === 'status' || sub === 'info') {
-    return replyV2(message, buildFilterStatusPanel(message.guild, cfg));
+    if (!args.length || ['menu', 'config', 'status'].includes(sub)) {
+    const { buildFilterMenu } = require('./bleedSubMenus');
+    return message.reply({ ...buildFilterMenu(message.guild, message.author.id, cfg), allowedMentions: { parse: [] } }).catch(() => {});
+  }
+
+  return replyV2(message, buildFilterStatusPanel(message.guild, cfg));
   }
 
   if (sub === 'add' && args.length > 1) {
@@ -675,7 +686,12 @@ async function handleFilterPrefix(message, args, cfg) {
       : ['off', 'disable', 'false'].includes(stateArg) ? false
         : !cur;
     cfg = DB.setConfigField(message.guild.id, field, nextVal);
-    return replyV2(message, buildFilterStatusPanel(message.guild, cfg));
+    if (!args.length || ['menu', 'config', 'status'].includes(sub)) {
+    const { buildFilterMenu } = require('./bleedSubMenus');
+    return message.reply({ ...buildFilterMenu(message.guild, message.author.id, cfg), allowedMentions: { parse: [] } }).catch(() => {});
+  }
+
+  return replyV2(message, buildFilterStatusPanel(message.guild, cfg));
   }
 
   if (sub === 'exempt' || sub === 'ignore') {
@@ -687,7 +703,12 @@ async function handleFilterPrefix(message, args, cfg) {
       DB.setConfigField(message.guild.id, 'filter_exempt_roles', []);
       DB.setConfigField(message.guild.id, 'filter_exempt_users', []);
       cfg = DB.setConfigField(message.guild.id, 'filter_exempt_channels', []);
-      return replyV2(message, buildFilterStatusPanel(message.guild, cfg));
+      if (!args.length || ['menu', 'config', 'status'].includes(sub)) {
+    const { buildFilterMenu } = require('./bleedSubMenus');
+    return message.reply({ ...buildFilterMenu(message.guild, message.author.id, cfg), allowedMentions: { parse: [] } }).catch(() => {});
+  }
+
+  return replyV2(message, buildFilterStatusPanel(message.guild, cfg));
     }
 
     const rIds = [...(message.mentions.roles?.keys() || [])];
@@ -714,7 +735,17 @@ async function handleFilterPrefix(message, args, cfg) {
     applyIds('filter_exempt_roles', rIds);
     applyIds('filter_exempt_users', uIds);
     applyIds('filter_exempt_channels', cIds);
-    return replyV2(message, buildFilterStatusPanel(message.guild, cfg));
+    if (!args.length || ['menu', 'config', 'status'].includes(sub)) {
+    const { buildFilterMenu } = require('./bleedSubMenus');
+    return message.reply({ ...buildFilterMenu(message.guild, message.author.id, cfg), allowedMentions: { parse: [] } }).catch(() => {});
+  }
+
+  return replyV2(message, buildFilterStatusPanel(message.guild, cfg));
+  }
+
+  if (!args.length || ['menu', 'config', 'status'].includes(sub)) {
+    const { buildFilterMenu } = require('./bleedSubMenus');
+    return message.reply({ ...buildFilterMenu(message.guild, message.author.id, cfg), allowedMentions: { parse: [] } }).catch(() => {});
   }
 
   return replyV2(message, buildFilterStatusPanel(message.guild, cfg));

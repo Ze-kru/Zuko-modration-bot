@@ -380,8 +380,9 @@ async function handleAntiRaidSlash(interaction) {
   const check = getEmoji(cfg, 'check');
   const shield = getEmoji(cfg, 'modShield');
 
-  if (sub === 'status') {
-    return replyV2(interaction, buildAntiRaidStatusPanel(guild, cfg), { ephemeral: true, allowedMentions: { parse: [] } });
+  if (sub === 'status' || sub === 'menu') {
+    const { buildAntiraidMenu } = require('./bleedSubMenus');
+    return interaction.reply({ ...buildAntiraidMenu(guild, interaction.user.id, cfg), allowedMentions: { parse: [] } }).catch(() => {});
   }
 
   if (sub === 'state') {
@@ -424,6 +425,11 @@ async function handleAntiRaidSlash(interaction) {
     const dmOwner = interaction.options.getBoolean('dm_owner');
     const logChannel = interaction.options.getChannel('log_channel');
 
+    if (enabled === null && threshold === null && windowSec === null && !punishment && !raidDurationRaw && minAgeDays === null && !ageAction && noAvatar === null && dmOwner === null && !logChannel) {
+      const { buildAntiraidMenu } = require('./bleedSubMenus');
+      return interaction.reply({ ...buildAntiraidMenu(guild, interaction.user.id, cfg), allowedMentions: { parse: [] } }).catch(() => {});
+    }
+
     if (enabled !== null) cfg = DB.setConfigField(guild.id, 'antiraid_enabled', enabled);
     if (threshold !== null) cfg = DB.setConfigField(guild.id, 'antiraid_threshold', threshold);
     if (windowSec !== null) cfg = DB.setConfigField(guild.id, 'antiraid_window_ms', windowSec * 1000);
@@ -462,12 +468,22 @@ async function handleAntiRaidPrefix(message, args, cfg) {
 
   if (['on', 'enable', 'enabled', 'true'].includes(sub)) {
     cfg = DB.setConfigField(message.guild.id, 'antiraid_enabled', true);
-    return replyV2(message, buildAntiRaidStatusPanel(message.guild, cfg), { allowedMentions: { parse: [] } });
+    if (!args.length || ['menu', 'config', 'status'].includes(sub)) {
+    const { buildAntiraidMenu } = require('./bleedSubMenus');
+    return message.reply({ ...buildAntiraidMenu(message.guild, message.author.id, cfg), allowedMentions: { parse: [] } }).catch(() => {});
+  }
+
+  return replyV2(message, buildAntiRaidStatusPanel(message.guild, cfg), { allowedMentions: { parse: [] } });
   }
   if (['off', 'disable', 'disabled', 'false'].includes(sub)) {
     cfg = DB.setConfigField(message.guild.id, 'antiraid_enabled', false);
     await deactivateRaidMode(message.guild, 'Anti-Raid disabled via prefix', message.author.id).catch(() => {});
-    return replyV2(message, buildAntiRaidStatusPanel(message.guild, cfg), { allowedMentions: { parse: [] } });
+    if (!args.length || ['menu', 'config', 'status'].includes(sub)) {
+    const { buildAntiraidMenu } = require('./bleedSubMenus');
+    return message.reply({ ...buildAntiraidMenu(message.guild, message.author.id, cfg), allowedMentions: { parse: [] } }).catch(() => {});
+  }
+
+  return replyV2(message, buildAntiRaidStatusPanel(message.guild, cfg), { allowedMentions: { parse: [] } });
   }
   if (['raid', 'raidmode', 'state', 'lock', 'lift'].includes(sub)) {
     const next = String(args[1] || (sub === 'lift' ? 'off' : 'on')).toLowerCase();
@@ -487,6 +503,11 @@ async function handleAntiRaidPrefix(message, args, cfg) {
       body: `${check}   anti-raid shield active. run \`-antiraid lift\` to restore.`,
       accentColor: getEmbedColor(cfg),
     }));
+  }
+
+  if (!args.length || ['menu', 'config', 'status'].includes(sub)) {
+    const { buildAntiraidMenu } = require('./bleedSubMenus');
+    return message.reply({ ...buildAntiraidMenu(message.guild, message.author.id, cfg), allowedMentions: { parse: [] } }).catch(() => {});
   }
 
   return replyV2(message, buildAntiRaidStatusPanel(message.guild, cfg), { allowedMentions: { parse: [] } });

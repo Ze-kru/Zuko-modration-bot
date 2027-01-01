@@ -83,6 +83,7 @@ function isStaffMember(member, cfg) {
   return Boolean(
     (cfg?.mod_role_id && memberHasRole(member, cfg.mod_role_id))
     || (cfg?.staff_role_id && memberHasRole(member, cfg.staff_role_id))
+    || (Array.isArray(cfg?.staff_role_ids) && cfg.staff_role_ids.some(rid => memberHasRole(member, rid)))
   );
 }
 
@@ -103,39 +104,46 @@ function buildStaffActionsPanel(guild, cfg = null, ownerId = null) {
   const actions = getStaffModActions(cfg);
   const sp = getEmoji(cfg, 'sparkle');
   const adminRoles = getSetupAdminRoleIds(cfg);
+  const staffRoles = [...new Set([
+    ...(cfg?.staff_role_id ? [cfg.staff_role_id] : []),
+    ...(Array.isArray(cfg?.staff_role_ids) ? cfg.staff_role_ids : []),
+    ...(cfg?.mod_role_id ? [cfg.mod_role_id] : []),
+  ])];
 
   const inner = [
     v2Text(
-      `${getEmoji(cfg, 'modHammer')}   **staff action permissions**\n` +
-      `-# toggle which moderation actions staff can use`
+      `${getEmoji(cfg, 'settingsIcon')}   **Staff Action Permissions**\n` +
+      `-# Toggle which moderation actions staff roles can run`
     ),
-    v2Separator(false, 1),
+    v2Separator(true, 1),
   ];
 
   for (const key of STAFF_ACTION_ORDER) {
     const meta = STAFF_ACTION_META[key];
     const allowed = Boolean(actions[key]);
     const icon = getEmoji(cfg, meta.emojiKey);
-    const stateIcon = getEmoji(cfg, allowed ? 'check' : 'cross');
-    const line = `${icon}   **${meta.label}**  ·  ${stateIcon}\n-# ${meta.desc}`;
+    const pillIcon = getEmoji(cfg, allowed ? 'toggleOn' : 'toggleOff');
+    const line = `${pillIcon} **${meta.label}**  ${icon}\n-# ${meta.desc}`;
 
     const btn = new ButtonBuilder()
       .setCustomId(`modact:toggle:${guild.id}:${ownerId || '0'}:${key}`)
-      .setLabel(allowed ? 'on' : 'off')
       .setStyle(ButtonStyle.Secondary);
-    const emojiObj = parseEmojiObject(stateIcon);
+    const emojiObj = parseEmojiObject(pillIcon);
     if (emojiObj) {
-      try { btn.setEmoji(emojiObj); } catch (_) {}
+      try { btn.setEmoji(emojiObj); } catch (_) { btn.setLabel(allowed ? 'On' : 'Off'); }
+    } else {
+      btn.setLabel(allowed ? 'On' : 'Off');
     }
     inner.push(v2Section([line], btn.toJSON()));
   }
 
-  const adminText = adminRoles.length ? adminRoles.map(id => `<@&${id}>`).join(' ') : '*administrators only*';
+  const adminText = adminRoles.length ? adminRoles.map(id => `<@&${id}>`).join(' ') : '*Administrators only*';
+  const staffText = staffRoles.length ? staffRoles.map(id => `<@&${id}>`).join(' ') : '*None configured*';
   inner.push(
-    v2Separator(false, 1),
+    v2Separator(true, 1),
     v2Text(
-      `${sp}   **admins**  ·  ${adminText}\n` +
-      `-# staff role (${cfg?.mod_role_id ? `<@&${cfg.mod_role_id}>` : cfg?.staff_role_id ? `<@&${cfg.staff_role_id}>` : 'not set'}) obeys these toggles immediately`
+      `${sp}   **Admins:** ${adminText}\n` +
+      `-# **Staff Roles:** ${staffText}`
     )
   );
 
