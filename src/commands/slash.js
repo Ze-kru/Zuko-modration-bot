@@ -24,6 +24,9 @@ const {
 } = require('./modSlash');
 const { sendWhoisCard } = require('../features/whois');
 const {
+  STYLE_META, applyGuildBotProfile, resetGuildBotProfile, applyGlobalBotProfile, buildCustomizeViewPanel,
+} = require('../features/botCustomize');
+const {
   downloadAttachmentText, downloadAttachmentBuffer, parseTemplateInput,
   handleTemplateSlash, handleTemplateAutocomplete, handleTemplateModalSubmit,
 } = require('../features/templates');
@@ -784,8 +787,75 @@ function buildSlashCommands(cfg = null) {
     ))
     .addBooleanOption(o => o.setName('regenerate').setDescription('Invalidate old dashboard links & issue a fresh token'));
 
+  const styleChoices = Object.entries(STYLE_META).map(([value, m]) => ({
+    name: `${m.label} (${m.sample})`,
+    value,
+  }));
+
+  const customizeCmd = new SlashCommandBuilder()
+    .setName('customize')
+    .setDescription('Customize Zuko per-server avatar, banner, bio & stylized display name (Bleed-style)')
+    .addSubcommand(s => s
+      .setName('avatar')
+      .setDescription('Set Zuko server avatar (PNG, JPG, WEBP, or animated GIF)')
+      .addAttachmentOption(o => o.setName('image').setDescription('Upload an avatar image or GIF'))
+      .addStringOption(o => o.setName('url').setDescription('Direct image/GIF URL'))
+      .addBooleanOption(o => o.setName('reset').setDescription('Reset server avatar back to default'))
+    )
+    .addSubcommand(s => s
+      .setName('banner')
+      .setDescription('Set Zuko server banner (PNG, JPG, WEBP, or animated GIF)')
+      .addAttachmentOption(o => o.setName('image').setDescription('Upload a banner image or GIF'))
+      .addStringOption(o => o.setName('url').setDescription('Direct image/GIF URL'))
+      .addBooleanOption(o => o.setName('reset').setDescription('Reset server banner back to default'))
+    )
+    .addSubcommand(s => s
+      .setName('bio')
+      .setDescription('Set Zuko server About Me bio (up to 190 chars)')
+      .addStringOption(o => o.setName('text').setDescription('Server bio text').setMaxLength(190))
+      .addBooleanOption(o => o.setName('reset').setDescription('Reset server bio'))
+    )
+    .addSubcommand(s => s
+      .setName('name')
+      .setDescription('Set Zuko server nickname with optional display name font style')
+      .addStringOption(o => o.setName('text').setDescription('Display name / nickname (max 32 chars)').setMaxLength(32))
+      .addStringOption(o => o.setName('style').setDescription('Display name font style').addChoices(...styleChoices))
+      .addBooleanOption(o => o.setName('reset').setDescription('Reset server nickname'))
+    )
+    .addSubcommand(s => s
+      .setName('namestyle')
+      .setDescription('Apply an aesthetic font style to Zuko server display name')
+      .addStringOption(o => o.setName('style').setDescription('Font style preset').setRequired(true).addChoices(...styleChoices))
+      .addStringOption(o => o.setName('name').setDescription('Optional base name (defaults to Zuko / current name)').setMaxLength(32))
+    )
+    .addSubcommand(s => s.setName('view').setDescription('Preview Zuko current per-server avatar, banner, bio & style'))
+    .addSubcommand(s => s.setName('reset').setDescription('Reset all per-server Zuko profile customizations (avatar, banner, bio, name)'))
+    .addSubcommandGroup(g => g
+      .setName('global')
+      .setDescription('Bot Owner ONLY: update Zuko global profile across all servers')
+      .addSubcommand(s => s
+        .setName('avatar')
+        .setDescription('Set global bot avatar (Bot Owner only)')
+        .addAttachmentOption(o => o.setName('image').setDescription('Upload avatar image/GIF'))
+        .addStringOption(o => o.setName('url').setDescription('Direct image/GIF URL'))
+        .addBooleanOption(o => o.setName('reset').setDescription('Clear global avatar'))
+      )
+      .addSubcommand(s => s
+        .setName('banner')
+        .setDescription('Set global bot banner (Bot Owner only)')
+        .addAttachmentOption(o => o.setName('image').setDescription('Upload banner image/GIF'))
+        .addStringOption(o => o.setName('url').setDescription('Direct image/GIF URL'))
+        .addBooleanOption(o => o.setName('reset').setDescription('Clear global banner'))
+      )
+      .addSubcommand(s => s
+        .setName('username')
+        .setDescription('Set global bot username (Bot Owner only)')
+        .addStringOption(o => o.setName('name').setDescription('New global username (2–32 chars)').setRequired(true).setMinLength(2).setMaxLength(32))
+      )
+    );
+
   const list = [
-    help, dashboardCmd, setup, ticketCmd, newTicketCmd, filterCmd, fakePermCmd, say, template, whois,
+    help, dashboardCmd, customizeCmd, setup, ticketCmd, newTicketCmd, filterCmd, fakePermCmd, say, template, whois,
     ...(levelEnabled ? [levelCmd] : []),
     messageScan, ignore, accessCmd,
     ...buildModSlashCommands(),
@@ -1380,6 +1450,110 @@ async function handleSlashInteraction(client, interaction) {
   if (await handleModSlash(client, interaction)) return;
 
   if (await handleTicketSlash(interaction)) return;
+
+  if (cmd === 'customize') {
+    if (!isOwnerOrAdmin(interaction.member, cfg)) {
+      return replyV2(interaction, v2Notice(`${cross}   only admins or the server owner can customize ${BOT_NAME}.`), { ephemeral: true });
+    }
+    const group = interaction.options.getSubcommandGroup(false);
+    const sub = interaction.options.getSubcommand(true);
+
+    if (group === 'global') {
+      if (!isOwner(interaction.user.id)) {
+        return replyV2(interaction, v2Notice(`${cross}   only the **bot owner** can modify ${BOT_NAME}'s global profile across all servers.`), { ephemeral: true });
+      }
+      await interaction.deferReply({ ephemeral: true });
+      if (sub === 'avatar' || sub === 'banner') {
+        const reset = interaction.options.getBoolean('reset');
+        const att = interaction.options.getAttachment('image');
+        const url = interaction.options.getString('url');
+        if (!reset && !att?.url && !url) {
+          return replyV2(interaction, v2Notice(`${cross}   upload an \`image\`, pass a \`url\`, or set \`reset: True\`.`), { ephemeral: true });
+        }
+        const opts = sub === 'avatar'
+          ? (reset ? { resetAvatar: true } : { avatarUrl: att?.url || url })
+          : (reset ? { resetBanner: true } : { bannerUrl: att?.url || url });
+        const res = await applyGlobalBotProfile(interaction.client, interaction.user, opts);
+        return replyV2(interaction, v2Notice(
+          res.ok
+            ? `${check}   ${reset ? `cleared ${BOT_NAME}'s global ${sub}` : `updated ${BOT_NAME}'s global **${sub}**`}.`
+            : `${cross}   ${res.error}`
+        ), { ephemeral: true });
+      }
+      if (sub === 'username') {
+        const uname = interaction.options.getString('name', true);
+        const res = await applyGlobalBotProfile(interaction.client, interaction.user, { username: uname });
+        return replyV2(interaction, v2Notice(
+          res.ok ? `${check}   updated ${BOT_NAME}'s global username to \`${uname}\`.` : `${cross}   ${res.error}`
+        ), { ephemeral: true });
+      }
+    }
+
+    if (sub === 'view') {
+      return replyV2(interaction, buildCustomizeViewPanel(interaction.guild, cfg), { allowedMentions: { parse: [] } });
+    }
+
+    await interaction.deferReply({ ephemeral: true });
+    if (sub === 'reset') {
+      const res = await resetGuildBotProfile(interaction.guild, interaction.user);
+      return replyV2(interaction, v2Notice(
+        res.ok ? `${check}   reset ${BOT_NAME}'s per-server avatar, banner, bio & nickname to default.` : `${cross}   ${res.error}`
+      ), { ephemeral: true });
+    }
+
+    if (sub === 'avatar' || sub === 'banner') {
+      const reset = interaction.options.getBoolean('reset');
+      const att = interaction.options.getAttachment('image');
+      const url = interaction.options.getString('url');
+      if (!reset && !att?.url && !url) {
+        return replyV2(interaction, v2Notice(`${cross}   upload an \`image\`, pass a \`url\`, or set \`reset: True\`.`), { ephemeral: true });
+      }
+      const opts = sub === 'avatar'
+        ? (reset ? { resetAvatar: true } : { avatarUrl: att?.url || url })
+        : (reset ? { resetBanner: true } : { bannerUrl: att?.url || url });
+      const res = await applyGuildBotProfile(interaction.guild, interaction.user, opts);
+      return replyV2(interaction, v2Notice(
+        res.ok
+          ? `${check}   ${reset ? `reset ${BOT_NAME}'s server ${sub}` : `updated ${BOT_NAME}'s server **${sub}**`}.`
+          : `${cross}   ${res.error}`
+      ), { ephemeral: true });
+    }
+
+    if (sub === 'bio') {
+      const reset = interaction.options.getBoolean('reset');
+      const text = interaction.options.getString('text');
+      if (!reset && text === null) {
+        return replyV2(interaction, v2Notice(`${cross}   enter bio \`text\` or set \`reset: True\`.`), { ephemeral: true });
+      }
+      const res = await applyGuildBotProfile(interaction.guild, interaction.user, reset ? { resetBio: true } : { bio: text });
+      return replyV2(interaction, v2Notice(
+        res.ok
+          ? (reset ? `${check}   cleared ${BOT_NAME}'s server bio.` : `${check}   updated ${BOT_NAME}'s server bio.`)
+          : `${cross}   ${res.error}`
+      ), { ephemeral: true });
+    }
+
+    if (sub === 'name' || sub === 'namestyle') {
+      const reset = sub === 'name' ? interaction.options.getBoolean('reset') : false;
+      const text = sub === 'name' ? interaction.options.getString('text') : interaction.options.getString('name');
+      const style = interaction.options.getString('style');
+      if (!reset && text === null && !style) {
+        return replyV2(interaction, v2Notice(`${cross}   provide \`text\`, choose a \`style\`, or set \`reset: True\`.`), { ephemeral: true });
+      }
+      const res = await applyGuildBotProfile(
+        interaction.guild,
+        interaction.user,
+        reset ? { resetName: true } : { ...(text !== null ? { name: text } : {}), ...(style ? { style } : {}) }
+      );
+      return replyV2(interaction, v2Notice(
+        res.ok
+          ? (reset
+              ? `${check}   reset ${BOT_NAME}'s server nickname.`
+              : `${check}   updated ${BOT_NAME}'s server display name to **${res.profile.nick}** *(${STYLE_META[res.profile.name_style]?.label || 'Plain'})*.`)
+          : `${cross}   ${res.error}`
+      ), { ephemeral: true });
+    }
+  }
 
   if (cmd === 'dashboard') {
     if (!isOwnerOrAdmin(interaction.member, cfg)) {

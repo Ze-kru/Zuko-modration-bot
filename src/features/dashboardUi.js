@@ -342,6 +342,7 @@ function renderAppearance() {
     + (DATA.auth?.isBotOwner ? '<button class="btn" onclick="syncPortalEmojis()">Sync Portal Emojis</button>' : '')
     + '</div>'
     + '</div>'
+    + renderBotProfileCard(a)
     + '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px"><h3 style="margin:0">Custom Emoji Overrides (' + slots.length + ')</h3>'
     + '<input type="text" placeholder="Filter emoji slots..." style="max-width:210px" value="' + h(EMOJI_SEARCH) + '" oninput="EMOJI_SEARCH=this.value;render()"></div>'
     + '<div style="max-height:300px;overflow-y:auto">' + slots.map(k => '<div class="row2" style="margin-bottom:8px;align-items:center"><div style="font-size:12.5px"><code>' + h(k) + '</code> <small style="color:var(--muted)">default set</small></div><input class="ap-em" data-slot="' + h(k) + '" type="text" placeholder="Leave blank for portal default" value="' + h(a.emojis[k] || '') + '"></div>').join('') + '</div>'
@@ -391,6 +392,57 @@ async function saveAppearance(colorMode) {
     await apiPost('/api/bot/appearance', { data: payloadData });
     await refreshData();
     toast('Saved bot theme & presence');
+    render();
+  } catch (e) { toast(e.message, true); }
+}
+
+function renderBotProfileCard(a) {
+  const bp = a.bot_profile || {};
+  const catalog = a.style_catalog || {};
+  const styleOpts = Object.entries(catalog).map(([k, m]) =>
+    '<option value="' + h(k) + '"' + ((bp.name_style||'plain')===k?' selected':'') + '>' + h(m.label + ' — ' + m.sample) + '</option>'
+  ).join('');
+  return '<div class="card"><h3>Server Bot Profile (Per-Server Avatar, Banner, Bio &amp; Name Style)</h3>'
+    + '<p class="sub" style="margin-top:0">Bleed-style per-server customization for <strong>' + h(DATA.guild.name) + '</strong> (animated GIFs supported).</p>'
+    + '<div class="row2"><div class="field"><label>Server Display Name (Base Text)</label><input id="bp_nick" type="text" maxlength="32" placeholder="' + h(bp.live_nick || 'Zuko') + '" value="' + h(bp.base_name || '') + '"></div>'
+    + '<div class="field"><label>Display Name Font Style</label><select id="bp_style">' + styleOpts + '</select></div></div>'
+    + '<div class="row2"><div class="field"><label>Server Avatar URL (PNG/JPG/WEBP/GIF)</label><input id="bp_avatar" type="url" placeholder="https://... (leave blank to keep current)" value=""></div>'
+    + '<div class="field"><label>Server Banner URL (PNG/JPG/WEBP/GIF)</label><input id="bp_banner" type="url" placeholder="https://... (leave blank to keep current)" value=""></div></div>'
+    + '<div class="field"><label>Server Bio (About Me, max 190 chars)</label><textarea id="bp_bio" maxlength="190" placeholder="Custom server bio for Zuko...">' + h(bp.bio || '') + '</textarea></div>'
+    + '<div class="row2" style="margin-bottom:10px">'
+    + '<div class="toggle-row"><span>Reset Server Avatar</span><input id="bp_rst_av" type="checkbox"></div>'
+    + '<div class="toggle-row"><span>Reset Server Banner</span><input id="bp_rst_ban" type="checkbox"></div>'
+    + '</div>'
+    + '<div class="btn-row"><button class="btn primary" onclick="saveBotProfile()">Apply Server Profile</button>'
+    + '<button class="btn danger" onclick="resetBotProfile()">Reset All Server Profile</button></div></div>';
+}
+async function saveBotProfile() {
+  try {
+    const bioEl = document.getElementById('bp_bio');
+    const bioVal = bioEl ? bioEl.value.trim() : '';
+    await apiPost('/api/bot/customize', {
+      data: {
+        name: document.getElementById('bp_nick').value,
+        style: document.getElementById('bp_style').value,
+        avatar_url: document.getElementById('bp_avatar').value.trim() || undefined,
+        banner_url: document.getElementById('bp_banner').value.trim() || undefined,
+        bio: bioVal,
+        reset_bio: !bioVal && Boolean(DATA.appearance?.bot_profile?.bio),
+        reset_avatar: document.getElementById('bp_rst_av').checked,
+        reset_banner: document.getElementById('bp_rst_ban').checked,
+      }
+    });
+    await refreshData();
+    toast('Updated server bot profile on Discord');
+    render();
+  } catch (e) { toast(e.message, true); }
+}
+async function resetBotProfile() {
+  if (!confirm('Reset Zuko server avatar, banner, bio and nickname in this server?')) return;
+  try {
+    await apiPost('/api/bot/customize', { action: 'reset' });
+    await refreshData();
+    toast('Reset server bot profile');
     render();
   } catch (e) { toast(e.message, true); }
 }

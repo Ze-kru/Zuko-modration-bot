@@ -25,6 +25,9 @@ const { handleFilterPrefix } = require('../features/filters');
 const { handleFakePermPrefix } = require('../features/fakePerms');
 const { handleTicketPrefix } = require('../features/tickets');
 const { signDashboardUrl, isOAuthConfigured } = require('../features/ticketLinks');
+const {
+  STYLE_META, applyGuildBotProfile, resetGuildBotProfile, buildCustomizeViewPanel, buildStyleCatalogPanel,
+} = require('../features/botCustomize');
 
 function parseTargetArgId(arg) {
   const m = String(arg || '').trim().match(/^<@!?(\d{17,20})>$/) || String(arg || '').trim().match(/^(\d{17,20})$/);
@@ -111,6 +114,82 @@ async function handlePrefixCommand(client, message, cfg, overrideText = null) {
       }), { guildId: gid })).catch(() => {});
     }
     return reply;
+  }
+
+  if (command === 'customize' || command === 'customise' || command === 'botprofile') {
+    if (!isOwnerOrAdmin(message.member, cfg)) {
+      return replyV2(message, v2Notice(`${cross}   only admins or the server owner can customize ${BOT_NAME}.`));
+    }
+    const sub = (args[0] || 'view').toLowerCase();
+    const rest = args.slice(1);
+    const firstTok = (rest[0] || '').trim().toLowerCase();
+    const isResetWord = ['reset', 'clear', 'none', 'off', 'default'].includes(firstTok);
+
+    if (sub === 'view' || sub === 'show') {
+      return replyV2(message, buildCustomizeViewPanel(message.guild, cfg), { allowedMentions: { parse: [] } });
+    }
+    if (sub === 'reset') {
+      const res = await resetGuildBotProfile(message.guild, message.author);
+      return replyV2(message, v2Notice(
+        res.ok ? `${check}   reset ${BOT_NAME}'s server avatar, banner, bio & nickname.` : `${cross}   ${res.error}`
+      ));
+    }
+    if (['avatar', 'pfp', 'av', 'banner'].includes(sub)) {
+      const isBanner = sub === 'banner';
+      if (isResetWord) {
+        const res = await applyGuildBotProfile(message.guild, message.author, isBanner ? { resetBanner: true } : { resetAvatar: true });
+        return replyV2(message, v2Notice(res.ok ? `${check}   reset server ${isBanner ? 'banner' : 'avatar'}.` : `${cross}   ${res.error}`));
+      }
+      const imgUrl = message.attachments.first()?.url || (rest[0] || '').replace(/^<|>$/g, '');
+      if (!imgUrl) {
+        return replyV2(message, v2Notice(`${cross}   usage  ·  \`${px}customize ${isBanner ? 'banner' : 'avatar'} <image url | attachment | reset>\``));
+      }
+      const res = await applyGuildBotProfile(message.guild, message.author, isBanner ? { bannerUrl: imgUrl } : { avatarUrl: imgUrl });
+      return replyV2(message, v2Notice(res.ok ? `${check}   updated ${BOT_NAME}'s server **${isBanner ? 'banner' : 'avatar'}**.` : `${cross}   ${res.error}`));
+    }
+    if (sub === 'bio') {
+      if (!rest.length) {
+        return replyV2(message, v2Notice(`${cross}   usage  ·  \`${px}customize bio <text | reset>\``));
+      }
+      const res = await applyGuildBotProfile(message.guild, message.author, isResetWord && rest.length === 1 ? { resetBio: true } : { bio: rest.join(' ') });
+      return replyV2(message, v2Notice(res.ok ? `${check}   ${isResetWord && rest.length === 1 ? 'cleared server bio' : 'updated server bio'}.` : `${cross}   ${res.error}`));
+    }
+    if (sub === 'name' || sub === 'nick') {
+      if (!rest.length) {
+        return replyV2(message, v2Notice(`${cross}   usage  ·  \`${px}customize name <new name | reset>\``));
+      }
+      const res = await applyGuildBotProfile(message.guild, message.author, isResetWord && rest.length === 1 ? { resetName: true } : { name: rest.join(' ') });
+      return replyV2(message, v2Notice(res.ok ? `${check}   ${res.profile?.nick ? `server display name set to **${res.profile.nick}**` : 'reset server nickname'}.` : `${cross}   ${res.error}`));
+    }
+    if (['namestyle', 'style', 'font', 'styles'].includes(sub)) {
+      if (!rest.length || ['list', 'help'].includes(firstTok)) {
+        const sample = rest.length > 1 ? rest.slice(1).join(' ') : BOT_NAME;
+        return replyV2(message, buildStyleCatalogPanel(cfg, sample));
+      }
+      const styleKey = firstTok;
+      if (!STYLE_META[styleKey]) {
+        return replyV2(message, v2Notice(`${cross}   unknown style \`${styleKey}\` — run \`${px}customize namestyle list\` to see all styles.`));
+      }
+      const customBase = rest.slice(1).join(' ').trim();
+      const res = await applyGuildBotProfile(message.guild, message.author, {
+        style: styleKey,
+        ...(customBase ? { name: customBase } : {}),
+      });
+      return replyV2(message, v2Notice(
+        res.ok
+          ? `${check}   display name set to **${res.profile.nick}** *(${STYLE_META[styleKey].label})*.`
+          : `${cross}   ${res.error}`
+      ));
+    }
+    return replyV2(message, v2Notice(
+      `${getEmoji(cfg, 'sparkle')}   **${px}customize** commands\n` +
+      `▸ \`${px}customize avatar <url|attachment|reset>\`\n` +
+      `▸ \`${px}customize banner <url|attachment|reset>\`\n` +
+      `▸ \`${px}customize bio <text|reset>\`\n` +
+      `▸ \`${px}customize name <text|reset>\`\n` +
+      `▸ \`${px}customize namestyle <style|list> [name]\`\n` +
+      `▸ \`${px}customize view\`  ·  \`${px}customize reset\``
+    ));
   }
 
   if (await handleTicketPrefix(message, command, args, cfg)) {

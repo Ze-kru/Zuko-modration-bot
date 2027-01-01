@@ -17,6 +17,9 @@ const { getFilterSettings } = require('./filters');
 const { getLevelSettings, getLevelRoleMap } = require('./leveling');
 const { getGuildTemplates, normalizeTemplateKey, parseTemplateInput, buildTemplateMessagePayload } = require('./templates');
 const { buildWelcomePayload } = require('./welcome');
+const {
+  STYLE_META, getStoredBotProfile, applyGuildBotProfile, resetGuildBotProfile,
+} = require('./botCustomize');
 
 function buildFullBotPayload(client, guildId) {
   const guild = client.guilds.cache.get(guildId);
@@ -41,6 +44,8 @@ function buildFullBotPayload(client, guildId) {
   for (const k of Object.keys(EMOJIS)) {
     emojiMap[k] = cfg?.emojis?.[k] || '';
   }
+  const storedBp = getStoredBotProfile(cfg);
+  const me = guild.members?.me;
 
   return {
     appearance: {
@@ -54,6 +59,13 @@ function buildFullBotPayload(client, guildId) {
       presence_text: presence.activity_text || '',
       emojis: emojiMap,
       portal_defaults: EMOJIS,
+      bot_profile: {
+        ...storedBp,
+        live_nick: me?.displayName || storedBp.nick || client.user?.username || 'Zuko',
+        live_avatar: me?.avatarURL?.({ size: 256, forceStatic: false }) || storedBp.avatar_url || '',
+        live_banner: me?.bannerURL?.({ size: 512, forceStatic: false }) || storedBp.banner_url || '',
+      },
+      style_catalog: STYLE_META,
     },
     moderation: {
       staff_role_id: cfg.staff_role_id || null,
@@ -207,6 +219,28 @@ async function handleDashboardApiPost(client, guild, pathname, body, actorInfo =
     }
 
     return { status: 200, data: { ok: true } };
+  }
+
+  if (pathname === '/api/bot/customize') {
+    if (body.action === 'reset') {
+      const res = await resetGuildBotProfile(guild, { id: actorInfo.uid || 'web', tag: actorInfo.userTag || 'Dashboard Admin' });
+      return { status: res.ok ? 200 : 400, data: res.ok ? res : { error: res.error } };
+    }
+    const d = body.data || {};
+    const opts = {};
+    if (d.reset_avatar) opts.resetAvatar = true;
+    else if (d.avatar_url) opts.avatarUrl = d.avatar_url;
+    if (d.reset_banner) opts.resetBanner = true;
+    else if (d.banner_url) opts.bannerUrl = d.banner_url;
+    if (d.reset_bio) opts.resetBio = true;
+    else if (d.bio !== undefined) opts.bio = d.bio;
+    if (d.reset_name) opts.resetName = true;
+    else {
+      if (d.name !== undefined && String(d.name).trim()) opts.name = d.name;
+      if (d.style !== undefined) opts.style = d.style;
+    }
+    const res = await applyGuildBotProfile(guild, { id: actorInfo.uid || 'web', tag: actorInfo.userTag || 'Dashboard Admin' }, opts);
+    return { status: res.ok ? 200 : 400, data: res.ok ? res : { error: res.error } };
   }
 
   if (pathname === '/api/bot/moderation') {

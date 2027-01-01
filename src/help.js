@@ -67,6 +67,7 @@ function buildHelpCategories(px) {
     emojiKey: 'sparkle',
     commands: [
       { name: `/dashboard [section]  ·  ${px}dashboard`, desc: 'open the All-in-One Sapphire-style web customizer for every Zuko feature' },
+      { name: `/customize avatar|banner|bio|name|namestyle|view|reset  ·  ${px}customize`, desc: 'customize per-server bot avatar, banner, bio & display name styles' },
       { name: `/conf prefix <symbol|reset>  ·  ${px}prefix`, desc: 'set a custom command prefix for this server' },
       { name: `/conf color <hex|reset>`, desc: 'set the single general embed color across Zuko' },
       { name: `/conf status [status] [type] [text]`, desc: 'change bot status (online/idle/dnd) and activity text' },
