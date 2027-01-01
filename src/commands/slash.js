@@ -26,8 +26,11 @@ const { sendWhoisCard } = require('../features/whois');
 const {
   DISCORD_FONTS, DISCORD_EFFECTS, STYLE_META, parseStyleColors,
   applyGuildBotProfile, resetGuildBotProfile, applyGlobalBotProfile,
-  buildNameStyleStudioMessage, handleCustomizeInteraction, buildCustomizeViewPanel,
+  buildNameStyleStudioMessage, buildBotCustomizeMenu, handleCustomizeInteraction, buildCustomizeViewPanel,
 } = require('../features/botCustomize');
+const {
+  buildServerSettingsMenu, buildServerLogsMenu, buildRoleStyleMenu, handleBleedMenuInteraction,
+} = require('../features/bleedMenus');
 const {
   downloadAttachmentText, downloadAttachmentBuffer, parseTemplateInput,
   handleTemplateSlash, handleTemplateAutocomplete, handleTemplateModalSubmit,
@@ -121,6 +124,10 @@ function buildSlashCommands(cfg = null) {
   const setup = new SlashCommandBuilder()
     .setName('conf')
     .setDescription(`Configure ${BOT_NAME} server settings`)
+    .addSubcommand(s => s
+      .setName('menu')
+      .setDescription('Open interactive Bleed-style Server Settings menu')
+    )
     .addSubcommand(s => s
       .setName('view')
       .setDescription('View server settings')
@@ -805,6 +812,7 @@ function buildSlashCommands(cfg = null) {
   const customizeCmd = new SlashCommandBuilder()
     .setName('customize')
     .setDescription('Customize Zuko per-server avatar, banner, bio & Nitro display name styles (Bleed-style)')
+    .addSubcommand(s => s.setName('menu').setDescription('Open interactive Bleed-style Bot Customization menu'))
     .addSubcommand(s => s
       .setName('avatar')
       .setDescription('Set Zuko server avatar (PNG, JPG, WEBP, or animated GIF)')
@@ -874,8 +882,18 @@ function buildSlashCommands(cfg = null) {
       )
     );
 
+  const logsCmd = new SlashCommandBuilder()
+    .setName('logs')
+    .setDescription('Open interactive Bleed-style Server Logs menu')
+    .addSubcommand(s => s.setName('menu').setDescription('Open interactive Server Logs configuration menu'));
+
+  const roleCmd = new SlashCommandBuilder()
+    .setName('role')
+    .setDescription('Customize a role icon, unicode/custom emoji & color (Bleed-style)')
+    .addRoleOption(o => o.setName('role').setDescription('Role to customize (optional)'));
+
   const list = [
-    help, dashboardCmd, customizeCmd, setup, ticketCmd, newTicketCmd, filterCmd, fakePermCmd, say, template, whois,
+    help, dashboardCmd, customizeCmd, setup, logsCmd, roleCmd, ticketCmd, newTicketCmd, filterCmd, fakePermCmd, say, template, whois,
     ...(levelEnabled ? [levelCmd] : []),
     messageScan, ignore, accessCmd,
     ...buildModSlashCommands(),
@@ -912,6 +930,16 @@ async function handleSetupSlash(interaction) {
   const cfg   = DB.getConfig(gid);
   const check = getEmoji(cfg, 'check');
   const cross = getEmoji(cfg, 'cross');
+
+  if (!group && sub === 'menu') {
+    if (!isOwnerOrAdmin(interaction.member, cfg)) {
+      return replyV2(interaction, v2Notice(`${cross}   only admins or the owner can open the Server Settings menu.`), { ephemeral: true });
+    }
+    return interaction.reply({
+      ...buildServerSettingsMenu(interaction.guild, interaction.user.id, cfg),
+      allowedMentions: { parse: [] },
+    }).catch(() => {});
+  }
 
   if (!group && sub === 'view') {
     if (!isAuthorized(interaction.member, cfg)) {
@@ -1431,6 +1459,7 @@ async function handleSlashInteraction(client, interaction) {
   }
 
   if (interaction.isModalSubmit()) {
+    if (await handleBleedMenuInteraction(interaction)) return;
     if (await handleCustomizeInteraction(interaction)) return;
     if (await handleTicketModal(interaction)) return;
     if (interaction.customId === 'welcome:modal:json') return handleWelcomeModalSubmit(interaction);
@@ -1440,12 +1469,19 @@ async function handleSlashInteraction(client, interaction) {
   }
 
   if (interaction.isStringSelectMenu()) {
+    if (await handleBleedMenuInteraction(interaction)) return;
     if (await handleCustomizeInteraction(interaction)) return;
     if (await handleTicketSelect(interaction)) return;
     return;
   }
 
+  if (interaction.isChannelSelectMenu() || interaction.isRoleSelectMenu() || interaction.isUserSelectMenu()) {
+    if (await handleBleedMenuInteraction(interaction)) return;
+    return;
+  }
+
   if (interaction.isButton()) {
+    if (await handleBleedMenuInteraction(interaction)) return;
     if (await handleCustomizeInteraction(interaction)) return;
     if (await handleTicketButton(interaction)) return;
     if (interaction.customId === 'welcome_ping' || interaction.customId === 'p_364463715065532423') {
@@ -1528,6 +1564,13 @@ async function handleSlashInteraction(client, interaction) {
             : `${cross}   ${res.error}`
         ), { ephemeral: true });
       }
+    }
+
+    if (sub === 'menu') {
+      return interaction.reply({
+        ...buildBotCustomizeMenu(interaction.guild, interaction.user.id, cfg),
+        allowedMentions: { parse: [] },
+      }).catch(() => {});
     }
 
     if (sub === 'view') {
@@ -1659,6 +1702,28 @@ async function handleSlashInteraction(client, interaction) {
 
   if (cmd === 'conf') return handleSetupSlash(interaction);
 
+  if (cmd === 'logs') {
+    if (!isOwnerOrAdmin(interaction.member, cfg)) {
+      return replyV2(interaction, v2Notice(`${cross}   only admins or the server owner can manage Server Logs.`), { ephemeral: true });
+    }
+    return interaction.reply({
+      ...buildServerLogsMenu(interaction.guild, interaction.user.id, cfg),
+      allowedMentions: { parse: [] },
+    }).catch(() => {});
+  }
+
+  if (cmd === 'role') {
+    if (!isOwnerOrAdmin(interaction.member, cfg) && !hasFakePermission(interaction.member, cfg, 'ManageRoles')) {
+      return replyV2(interaction, v2Notice(`${cross}   you need **Manage Roles** or Admin access to customize roles.`), { ephemeral: true });
+    }
+    const pickedRole = interaction.options.getRole('role');
+    const roleId = pickedRole && pickedRole.id !== gid && !pickedRole.managed ? pickedRole.id : null;
+    return interaction.reply({
+      ...buildRoleStyleMenu(interaction.guild, interaction.user.id, cfg, roleId),
+      allowedMentions: { parse: [] },
+    }).catch(() => {});
+  }
+
   if (cmd === 'fakeperm') return handleFakePermSlash(client, interaction);
 
   if (cmd === 'filter') {
@@ -1704,6 +1769,13 @@ async function handleSlashInteraction(client, interaction) {
       return replyV2(interaction, v2Notice(`${cross}   leveling is currently disabled on this server.`), { ephemeral: true });
     }
     const sub = interaction.options.getSubcommand(true);
+    if (sub === 'menu') {
+      return interaction.reply({
+        ...buildBotCustomizeMenu(interaction.guild, interaction.user.id, cfg),
+        allowedMentions: { parse: [] },
+      }).catch(() => {});
+    }
+
     if (sub === 'view') {
       const targetUser = interaction.options.getUser('user') || interaction.user;
       const targetMember = targetUser.id === interaction.user.id

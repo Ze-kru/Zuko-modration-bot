@@ -48,6 +48,13 @@ function parseEmojiObject(raw) {
   return s;
 }
 
+function getButtonEmoji(cfg, slot, fallbackUnicode = null) {
+  const raw = getEmoji(cfg, slot);
+  const parsed = parseEmojiObject(raw);
+  if (parsed) return parsed;
+  return fallbackUnicode || undefined;
+}
+
 function parseHexColor(raw) {
   if (!raw) return null;
   const hex = String(raw).trim().replace(/^#|^0x/i, '');
@@ -274,6 +281,7 @@ module.exports = {
   normalizePrefix,
   getPrefix,
   getEmoji,
+  getButtonEmoji,
   isCustomEmojiBound,
   parseEmojiObject,
   parseHexColor,

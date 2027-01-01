@@ -22,14 +22,17 @@ const {
 } = require('../features/leveling');
 const { handleAntiRaidPrefix } = require('../features/antiRaid');
 const { handleFilterPrefix } = require('../features/filters');
-const { handleFakePermPrefix } = require('../features/fakePerms');
+const { handleFakePermPrefix, hasFakePermission } = require('../features/fakePerms');
 const { handleTicketPrefix } = require('../features/tickets');
 const { signDashboardUrl, isOAuthConfigured } = require('../features/ticketLinks');
 const {
   DISCORD_FONTS, DISCORD_EFFECTS, STYLE_META, normalizeFontKey, normalizeEffectKey,
   applyGuildBotProfile, resetGuildBotProfile, buildNameStyleStudioMessage,
-  buildCustomizeViewPanel, buildStyleCatalogPanel,
+  buildBotCustomizeMenu, buildCustomizeViewPanel, buildStyleCatalogPanel,
 } = require('../features/botCustomize');
+const {
+  buildServerSettingsMenu, buildServerLogsMenu, buildRoleStyleMenu,
+} = require('../features/bleedMenus');
 
 function parseTargetArgId(arg) {
   const m = String(arg || '').trim().match(/^<@!?(\d{17,20})>$/) || String(arg || '').trim().match(/^(\d{17,20})$/);
@@ -74,6 +77,43 @@ async function handlePrefixCommand(client, message, cfg, overrideText = null) {
     }
     DB.setConfigField(gid, 'prefix', parsed.prefix);
     return replyV2(message, v2Notice(`${check}   server command prefix set to \`${parsed.prefix}\` *(try \`${parsed.prefix}help\`)*.`));
+  }
+
+  if (
+    command === 'settings'
+    || ((command === 'conf' || command === 'config') && (!args.length || (args[0] || '').toLowerCase() === 'menu'))
+  ) {
+    if (!isOwnerOrAdmin(message.member, cfg)) {
+      return replyV2(message, v2Notice(`${cross}   only admins or the server owner can open Server Settings.`));
+    }
+    return message.reply({
+      ...buildServerSettingsMenu(message.guild, message.author.id, cfg),
+      allowedMentions: { parse: [] },
+    }).catch(() => null);
+  }
+
+  if (command === 'logs' || ((command === 'conf' || command === 'config') && (args[0] || '').toLowerCase() === 'logs' && (!args[1] || args[1].toLowerCase() === 'menu'))) {
+    if (!isOwnerOrAdmin(message.member, cfg)) {
+      return replyV2(message, v2Notice(`${cross}   only admins or the server owner can open Server Logs.`));
+    }
+    return message.reply({
+      ...buildServerLogsMenu(message.guild, message.author.id, cfg),
+      allowedMentions: { parse: [] },
+    }).catch(() => null);
+  }
+
+  if (command === 'role' || command === 'roles') {
+    if (!isOwnerOrAdmin(message.member, cfg) && !hasFakePermission(message.member, cfg, 'ManageRoles')) {
+      return replyV2(message, v2Notice(`${cross}   you need **Manage Roles** or Admin access to customize roles.`));
+    }
+    const rawRole = String(args[0] || '').trim();
+    const roleMatch = rawRole.match(/^<@&(\d{17,20})>$/) || rawRole.match(/^(\d{17,20})$/);
+    const roleObj = roleMatch ? message.guild.roles.cache.get(roleMatch[1]) : null;
+    const roleId = roleObj && roleObj.id !== gid && !roleObj.managed ? roleObj.id : null;
+    return message.reply({
+      ...buildRoleStyleMenu(message.guild, message.author.id, cfg, roleId),
+      allowedMentions: { parse: [] },
+    }).catch(() => null);
   }
 
   if (command === 'dashboard' || command === 'dash' || command === 'web') {
@@ -122,11 +162,17 @@ async function handlePrefixCommand(client, message, cfg, overrideText = null) {
     if (!isOwnerOrAdmin(message.member, cfg)) {
       return replyV2(message, v2Notice(`${cross}   only admins or the server owner can customize ${BOT_NAME}.`));
     }
-    const sub = (args[0] || 'view').toLowerCase();
+    const sub = (args[0] || 'menu').toLowerCase();
     const rest = args.slice(1);
     const firstTok = (rest[0] || '').trim().toLowerCase();
     const isResetWord = ['reset', 'clear', 'none', 'off', 'default'].includes(firstTok);
 
+    if (sub === 'menu') {
+      return message.reply({
+        ...buildBotCustomizeMenu(message.guild, message.author.id, cfg),
+        allowedMentions: { parse: [] },
+      }).catch(() => null);
+    }
     if (sub === 'view' || sub === 'show') {
       return replyV2(message, buildCustomizeViewPanel(message.guild, cfg, message.author.id), { allowedMentions: { parse: [] } });
     }

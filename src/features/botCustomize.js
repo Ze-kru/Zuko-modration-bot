@@ -1,18 +1,20 @@
 'use strict';
 
+const fs = require('fs');
 const net = require('net');
+const path = require('path');
 const zlib = require('zlib');
 const {
-  Routes, AttachmentBuilder, ModalBuilder, LabelBuilder,
+  Routes, AttachmentBuilder, ModalBuilder, LabelBuilder, FileUploadBuilder,
   StringSelectMenuBuilder, TextInputBuilder, TextInputStyle,
 } = require('discord.js');
 const DB = require('../../db');
 const { BOT_NAME } = require('../constants');
 const { logInfo, logWarn } = require('../logger');
-const { getEmoji, getEmbedColor, getPrefix, isOwnerOrAdmin, formatHexColor } = require('../utils');
+const { getEmoji, getButtonEmoji, getEmbedColor, getPrefix, isOwnerOrAdmin, formatHexColor } = require('../utils');
 const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle,
-  v2Container, v2Text, v2Separator, v2Media, v2ModPanel, v2Notice, v2Payload, replyV2,
+  v2Container, v2Text, v2Separator, v2Section, v2Media, v2ModPanel, v2Notice, v2Payload, replyV2,
 } = require('../v2');
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB Discord cap
@@ -259,6 +261,183 @@ function renderStyleBarPng(colorInts = [0x6B0000, 0xFF5555], effectKey = 'gradie
     pngChunk('IDAT', compressed),
     pngChunk('IEND', Buffer.alloc(0)),
   ]);
+}
+
+function encodeRgbaPng(w, h, rgba) {
+  const stride = 1 + w * 4;
+  const raw = Buffer.alloc(stride * h);
+  for (let y = 0; y < h; y++) {
+    raw[y * stride] = 0;
+    rgba.copy(raw, y * stride + 1, y * w * 4, (y + 1) * w * 4);
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 6;
+  const compressed = zlib.deflateSync(raw, { level: 6 });
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    pngChunk('IHDR', ihdr),
+    pngChunk('IDAT', compressed),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+function decodeRgbaPng(buf) {
+  let pos = 8;
+  let w = 0;
+  let h = 0;
+  const idats = [];
+  while (pos < buf.length) {
+    const len = buf.readUInt32BE(pos);
+    const type = buf.subarray(pos + 4, pos + 8).toString('ascii');
+    const data = buf.subarray(pos + 8, pos + 8 + len);
+    if (type === 'IHDR') {
+      w = data.readUInt32BE(0);
+      h = data.readUInt32BE(4);
+    } else if (type === 'IDAT') {
+      idats.push(data);
+    } else if (type === 'IEND') {
+      break;
+    }
+    pos += 12 + len;
+  }
+  const raw = zlib.inflateSync(Buffer.concat(idats));
+  const bpp = 4;
+  const stride = w * bpp;
+  const out = Buffer.alloc(h * stride);
+  const paeth = (a, b, c) => {
+    const p = a + b - c;
+    const pa = Math.abs(p - a);
+    const pb = Math.abs(p - b);
+    const pc = Math.abs(p - c);
+    return (pa <= pb && pa <= pc) ? a : (pb <= pc ? b : c);
+  };
+  for (let y = 0; y < h; y++) {
+    const f = raw[y * (stride + 1)];
+    const rOff = y * (stride + 1) + 1;
+    const oOff = y * stride;
+    for (let x = 0; x < stride; x++) {
+      const val = raw[rOff + x];
+      const a = x >= bpp ? out[oOff + x - bpp] : 0;
+      const b = y > 0 ? out[oOff - stride + x] : 0;
+      const c = (x >= bpp && y > 0) ? out[oOff - stride + x - bpp] : 0;
+      let recon = val;
+      if (f === 1) recon = (val + a) & 255;
+      else if (f === 2) recon = (val + b) & 255;
+      else if (f === 3) recon = (val + ((a + b) >> 1)) & 255;
+      else if (f === 4) recon = (val + paeth(a, b, c)) & 255;
+      out[oOff + x] = recon;
+    }
+  }
+  return { w, h, rgba: out };
+}
+
+let cachedGridBase = null;
+function loadGridBase() {
+  if (cachedGridBase) return cachedGridBase;
+  const p = path.join(__dirname, '..', 'assets', 'namestyle-grid.png');
+  if (!fs.existsSync(p)) return null;
+  cachedGridBase = decodeRgbaPng(fs.readFileSync(p));
+  return cachedGridBase;
+}
+
+function drawRoundedOutlineRgba(rgba, w, h, x0, y0, x1, y1, radius, stroke, rgb) {
+  const [cr, cg, cb] = rgb;
+  for (let y = Math.max(0, y0 - 1); y <= Math.min(h - 1, y1 + 1); y++) {
+    for (let x = Math.max(0, x0 - 1); x <= Math.min(w - 1, x1 + 1); x++) {
+      const dx = x < x0 + radius ? (x0 + radius - x) : (x > x1 - radius ? (x - (x1 - radius)) : 0);
+      const dy = y < y0 + radius ? (y0 + radius - y) : (y > y1 - radius ? (y - (y1 - radius)) : 0);
+      let sdf;
+      if (dx > 0 && dy > 0) {
+        sdf = Math.hypot(dx, dy) - radius;
+      } else {
+        sdf = Math.max(x0 - x, x - x1, y0 - y, y - y1);
+      }
+      if (sdf <= 0.5 && sdf >= -stroke) {
+        const idx = (y * w + x) * 4;
+        rgba[idx] = cr;
+        rgba[idx + 1] = cg;
+        rgba[idx + 2] = cb;
+        rgba[idx + 3] = 255;
+      }
+    }
+  }
+}
+
+/**
+ * Composites active font & effect blue selection outlines + live gradient/solid bar onto namestyle-grid.png.
+ */
+function renderStyleGridPng(fontKey = 'headbang', effectKey = 'gradient', colorInts = [0x6B0000, 0xFF5555]) {
+  const base = loadGridBase();
+  if (!base) return renderStyleBarPng(colorInts, effectKey);
+
+  const { w, h } = base;
+  const rgba = Buffer.from(base.rgba);
+  const padX = 16;
+  const padY = 16;
+  const gap = 12;
+  const cols = 4;
+  const cw = Math.floor((w - padX * 2 - gap * (cols - 1)) / cols);
+  const ch = 100;
+  const effYStart = padY + 3 * (ch + gap) + 22;
+
+  const fontIdx = Object.keys(DISCORD_FONTS).indexOf(fontKey);
+  if (fontIdx >= 0) {
+    const r = Math.floor(fontIdx / cols);
+    const c = fontIdx % cols;
+    const x0 = padX + c * (cw + gap);
+    const y0 = padY + r * (ch + gap);
+    drawRoundedOutlineRgba(rgba, w, h, x0, y0, x0 + cw, y0 + ch, 14, 3, [88, 101, 242]);
+  }
+
+  const effIdx = Object.keys(DISCORD_EFFECTS).indexOf(effectKey);
+  if (effIdx >= 0) {
+    const r = Math.floor(effIdx / cols);
+    const c = effIdx % cols;
+    const x0 = padX + c * (cw + gap);
+    const y0 = effYStart + r * (ch + gap);
+    drawRoundedOutlineRgba(rgba, w, h, x0, y0, x0 + cw, y0 + ch, 14, 3, [88, 101, 242]);
+  }
+
+  // Fill bottom gradient bar groove (x=18..542, y=628..664)
+  const stops = (colorInts && colorInts.length ? colorInts : [0xFFFFFF]).map(intToRgb);
+  const bx0 = padX + 2;
+  const bx1 = w - padX - 2;
+  const by0 = 628;
+  const by1 = 664;
+  const br = 14;
+  for (let x = bx0; x <= bx1; x++) {
+    const t = (x - bx0) / Math.max(1, bx1 - bx0);
+    let rgb;
+    if (stops.length === 1 || !['gradient', 'prism'].includes(effectKey)) {
+      rgb = stops[0];
+    } else {
+      const scaled = t * (stops.length - 1);
+      const i0 = Math.min(stops.length - 2, Math.floor(scaled));
+      const fr = scaled - i0;
+      const a = stops[i0];
+      const b = stops[i0 + 1];
+      rgb = [
+        Math.round(a[0] + (b[0] - a[0]) * fr),
+        Math.round(a[1] + (b[1] - a[1]) * fr),
+        Math.round(a[2] + (b[2] - a[2]) * fr),
+      ];
+    }
+    for (let y = by0; y <= by1; y++) {
+      const dx = x < bx0 + br ? (bx0 + br - x) : (x > bx1 - br ? (x - (bx1 - br)) : 0);
+      const dy = y < by0 + br ? (by0 + br - y) : (y > by1 - br ? (y - (by1 - br)) : 0);
+      if (dx > 0 && dy > 0 && Math.hypot(dx, dy) > br) continue;
+      const idx = (y * w + x) * 4;
+      rgba[idx] = rgb[0];
+      rgba[idx + 1] = rgb[1];
+      rgba[idx + 2] = rgb[2];
+      rgba[idx + 3] = 255;
+    }
+  }
+
+  return encodeRgbaPng(w, h, rgba);
 }
 
 // ── SSRF-Safe Image Fetching ────────────────────────────────────
@@ -556,7 +735,6 @@ function buildNameStyleStudioMessage(guild, userId, cfg) {
   const fontMeta = DISCORD_FONTS[draft.font] || DISCORD_FONTS.gg_sans;
   const effMeta = DISCORD_EFFECTS[draft.effect] || DISCORD_EFFECTS.solid;
   const colorsHex = (draft.colors || [0xFFFFFF]).map(formatHexColor);
-  const sp = getEmoji(cfg, 'sparkle');
 
   const fontSelect = new StringSelectMenuBuilder()
     .setCustomId(`zcust:font:${userId}`)
@@ -578,23 +756,26 @@ function buildNameStyleStudioMessage(guild, userId, cfg) {
       default: key === draft.effect,
     })));
 
+  const customizeTopBtn = new ButtonBuilder()
+    .setCustomId(`zcust:modal:${userId}`)
+    .setLabel('Customize')
+    .setStyle(ButtonStyle.Secondary);
+
   const btnRow = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId(`zcust:modal:${userId}`).setLabel('Customize Colors & Apply').setStyle(ButtonStyle.Primary),
-    new ButtonBuilder().setCustomId(`zcust:apply:${userId}`).setLabel('Quick Apply').setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder().setCustomId(`zcust:reset:${userId}`).setLabel('Reset Style').setStyle(ButtonStyle.Danger),
+    new ButtonBuilder().setCustomId(`zcust:modal:${userId}`).setLabel('Edit Colors').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId(`zcust:apply:${userId}`).setLabel('Apply').setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(`zcust:reset:${userId}`).setLabel('Reset').setStyle(ButtonStyle.Danger),
   );
 
-  const barBuf = renderStyleBarPng(draft.colors, draft.effect);
-  const barAtt = new AttachmentBuilder(barBuf, { name: 'style-bar.png' });
+  const gridBuf = renderStyleGridPng(draft.font, draft.effect, draft.colors);
+  const gridAtt = new AttachmentBuilder(gridBuf, { name: 'namestyle-preview.png' });
 
   const inner = [
-    v2Text(`${sp}   **customize name style  ·  ${guild.name.toLowerCase()}**`),
-    v2Text(
-      `▸ **font**  ·  \`${fontMeta.label}\` *(id ${fontMeta.id})*\n` +
-      `▸ **effect**  ·  \`${effMeta.label}\` *(id ${effMeta.id})*\n` +
-      `▸ **colors**  ·  ${colorsHex.map(c => `\`${c}\``).join(' ')}`
-    ),
-    v2Media('attachment://style-bar.png'),
+    v2Section([
+      `**Display Name Style**`,
+      `-# ${fontMeta.label} · ${effMeta.label} (${colorsHex.join(', ')})`,
+    ], customizeTopBtn.toJSON()),
+    v2Media('attachment://namestyle-preview.png'),
     new ActionRowBuilder().addComponents(fontSelect).toJSON(),
     new ActionRowBuilder().addComponents(effSelect).toJSON(),
     btnRow.toJSON(),
@@ -604,8 +785,108 @@ function buildNameStyleStudioMessage(guild, userId, cfg) {
     guildId: guild.id,
     allowedMentions: { parse: [] },
   });
-  payload.files = [barAtt];
+  payload.files = [gridAtt];
   return payload;
+}
+
+function buildBotCustomizeMenu(guild, userId, cfg) {
+  const settingsIc = getEmoji(cfg, 'settingsIcon');
+  const onIc = getEmoji(cfg, 'toggleOn');
+  const offIc = getEmoji(cfg, 'toggleOff');
+  const editEm = getButtonEmoji(cfg, 'editIcon', '✏️');
+  const stored = getStoredBotProfile(cfg);
+  const me = guild.members?.me;
+  const displayName = me?.displayName || stored.nick || guild.client?.user?.username || BOT_NAME;
+  const hasGuildAv = Boolean(me?.avatarURL?.());
+  const hasGuildBan = Boolean(me?.bannerURL?.());
+  const ns = stored.display_name_style;
+
+  const mkEdit = (field) => {
+    const b = new ButtonBuilder().setCustomId(`zcust:editfield:${userId}:${field}`).setStyle(ButtonStyle.Secondary);
+    if (editEm) try { b.setEmoji(editEm); } catch (_) { b.setLabel('Edit'); }
+    else b.setLabel('Edit');
+    return b.toJSON();
+  };
+
+  const inner = [
+    v2Text(`${settingsIc}   **Bot Customization**`),
+    v2Text(`-# ${guild.name} · per-server profile & Nitro display name styles`),
+    v2Separator(true, 1),
+    v2Section([`**Server Avatar:** ${hasGuildAv ? `${onIc} Custom` : `${offIc} Default`}`], mkEdit('avatar')),
+    v2Section([`**Server Banner:** ${hasGuildBan ? `${onIc} Custom` : `${offIc} Default`}`], mkEdit('banner')),
+    v2Section([`**Server Bio:** ${stored.bio ? `${onIc} Set` : `${offIc} Off`}`, ...(stored.bio ? [`-# ${stored.bio.slice(0, 80)}`] : [])], mkEdit('bio')),
+    v2Section([`**Display Name:** \`${displayName}\``], mkEdit('name')),
+    v2Section([
+      `**Display Name Style:** ${ns ? `${onIc} ${DISCORD_FONTS[ns.font]?.label || ns.font} · ${DISCORD_EFFECTS[ns.effect]?.label || ns.effect}` : `${offIc} Default`}`,
+    ], new ButtonBuilder().setCustomId(`zcust:openstudio:${userId}`).setLabel('Customize').setStyle(ButtonStyle.Secondary).toJSON()),
+    v2Separator(true, 1),
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId(`zcust:resetall:${userId}`).setLabel('Reset All').setStyle(ButtonStyle.Danger)
+    ).toJSON(),
+  ];
+
+  return v2Payload([v2Container(inner, getEmbedColor(cfg))], {
+    guildId: guild.id,
+    allowedMentions: { parse: [] },
+  });
+}
+
+function buildEditFieldModal(field, stored) {
+  const titles = {
+    avatar: 'Set Server Bot Avatar',
+    banner: 'Set Server Bot Banner',
+    bio:    'Set Server Bot Bio',
+    name:   'Set Server Display Name',
+  };
+  const modal = new ModalBuilder()
+    .setCustomId(`zcust:fieldmodal:${field}`)
+    .setTitle(titles[field] || 'Customize Bot');
+
+  if (field === 'avatar' || field === 'banner') {
+    const upload = new FileUploadBuilder()
+      .setCustomId('image')
+      .setRequired(false)
+      .setMaxValues(1);
+    const urlInput = new TextInputBuilder()
+      .setCustomId('url')
+      .setStyle(TextInputStyle.Short)
+      .setRequired(false)
+      .setPlaceholder('Or paste https://... PNG/JPG/WEBP/GIF URL ("reset" to clear)');
+    modal.addLabelComponents(
+      new LabelBuilder().setLabel(`Upload ${field === 'avatar' ? 'Avatar' : 'Banner'} Image / GIF`).setFileUploadComponent(upload),
+      new LabelBuilder().setLabel('Or Image URL (optional, type "reset" to clear)').setTextInputComponent(urlInput)
+    );
+  } else if (field === 'bio') {
+    const bioInput = new TextInputBuilder()
+      .setCustomId('bio')
+      .setStyle(TextInputStyle.Paragraph)
+      .setRequired(false)
+      .setMaxLength(190)
+      .setValue(stored.bio || '')
+      .setPlaceholder('Enter server About Me bio (leave empty to clear)');
+    modal.addLabelComponents(new LabelBuilder().setLabel('Server Bio (max 190 chars)').setTextInputComponent(bioInput));
+  } else {
+    const nameInput = new TextInputBuilder()
+      .setCustomId('name')
+      .setStyle(TextInputStyle.Short)
+      .setRequired(false)
+      .setMaxLength(32)
+      .setValue(stored.base_name || stored.nick || '')
+      .setPlaceholder('Enter display name (leave empty to reset)');
+    const fontSelect = new StringSelectMenuBuilder()
+      .setCustomId('unicode_font')
+      .setRequired(false)
+      .addOptions(Object.entries(UNICODE_STYLE_META).map(([k, m]) => ({
+        label: `${m.label} (${m.sample})`,
+        value: k,
+        default: (stored.unicode_style || 'plain') === k,
+      })));
+    modal.addLabelComponents(
+      new LabelBuilder().setLabel('Display Name / Nickname').setTextInputComponent(nameInput),
+      new LabelBuilder().setLabel('Optional Text Font Style').setStringSelectMenuComponent(fontSelect)
+    );
+  }
+  return modal;
 }
 
 function buildNameStyleModal(draft) {
@@ -670,6 +951,35 @@ async function handleCustomizeInteraction(interaction) {
   const action = parts[1];
   const ownerUid = parts[2];
 
+  if (interaction.isModalSubmit() && cid.startsWith('zcust:fieldmodal:')) {
+    const field = parts[2];
+    const stored = getStoredBotProfile(cfg);
+    await interaction.deferReply({ ephemeral: true });
+    let opts = {};
+    if (field === 'avatar' || field === 'banner') {
+      const uploaded = interaction.fields.getUploadedFiles('image', false)?.first()?.url || '';
+      const rawUrl = (interaction.fields.getTextInputValue('url') || '').trim();
+      if (['reset', 'clear'].includes(rawUrl.toLowerCase())) {
+        opts = field === 'avatar' ? { resetAvatar: true } : { resetBanner: true };
+      } else if (uploaded || rawUrl) {
+        opts = field === 'avatar' ? { avatarUrl: uploaded || rawUrl } : { bannerUrl: uploaded || rawUrl };
+      } else {
+        await replyV2(interaction, v2Notice(`${cross}   upload an image/GIF, paste a URL, or type \`reset\`.`), { ephemeral: true });
+        return true;
+      }
+    } else if (field === 'bio') {
+      const bio = (interaction.fields.getTextInputValue('bio') || '').trim();
+      opts = bio ? { bio } : { resetBio: true };
+    } else if (field === 'name') {
+      const name = (interaction.fields.getTextInputValue('name') || '').trim();
+      const unicodeStyle = interaction.fields.getStringSelectValues('unicode_font')?.[0] || stored.unicode_style || 'plain';
+      opts = name ? { name, unicodeStyle } : { resetName: true };
+    }
+    const res = await applyGuildBotProfile(interaction.guild, interaction.user, opts);
+    await replyV2(interaction, v2Notice(res.ok ? `${check}   updated ${BOT_NAME}'s server **${field}**.` : `${cross}   ${res.error}`), { ephemeral: true });
+    return true;
+  }
+
   if (interaction.isModalSubmit() && cid === 'zcust:modal:submit') {
     const fontKey = interaction.fields.getStringSelectValues('font')?.[0] || 'gg_sans';
     const effectKey = interaction.fields.getStringSelectValues('effect')?.[0] || 'solid';
@@ -729,6 +1039,18 @@ async function handleCustomizeInteraction(interaction) {
   }
 
   if (interaction.isButton()) {
+    if (action === 'editfield') {
+      const field = parts[3];
+      await interaction.showModal(buildEditFieldModal(field, getStoredBotProfile(cfg)));
+      return true;
+    }
+    if (action === 'resetall') {
+      await interaction.deferReply({ ephemeral: true });
+      const res = await resetGuildBotProfile(interaction.guild, interaction.user);
+      STUDIO_DRAFTS.delete(`${gid}:${interaction.user.id}`);
+      await replyV2(interaction, v2Notice(res.ok ? `${check}   reset all server customizations for ${BOT_NAME}.` : `${cross}   ${res.error}`), { ephemeral: true });
+      return true;
+    }
     if (action === 'openstudio') {
       await interaction.reply({
         ...buildNameStyleStudioMessage(interaction.guild, interaction.user.id, cfg),
@@ -839,11 +1161,13 @@ module.exports = {
   normalizeEffectKey,
   parseStyleColors,
   renderStyleBarPng,
+  renderStyleGridPng,
   fetchImageDataUri,
   getStoredBotProfile,
   applyGuildBotProfile,
   resetGuildBotProfile,
   applyGlobalBotProfile,
+  buildBotCustomizeMenu,
   buildNameStyleStudioMessage,
   buildNameStyleModal,
   handleCustomizeInteraction,

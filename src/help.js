@@ -34,6 +34,7 @@ function buildHelpCategories(px) {
       { name: `/add @user [#channel]  ·  ${px}add`, desc: 'add a user to a channel with basic chat & attach file permissions' },
       { name: `/purge [has:links|images|embeds|mentions]`, desc: 'bulk delete recent messages (-purgebots, -purgelinks, -purgeimages)' },
       { name: `/nick @user [name]  ·  ${px}nick`, desc: 'change or reset member nickname' },
+      { name: `/role [@role]  ·  ${px}role [@role]`, desc: 'customize role icon, unicode/custom emoji & color in interactive menu' },
       { name: `/temprole add|remove|list  ·  ${px}tr`, desc: 'assign or remove temporary roles' },
     ],
   },
@@ -67,7 +68,8 @@ function buildHelpCategories(px) {
     emojiKey: 'sparkle',
     commands: [
       { name: `/dashboard [section]  ·  ${px}dashboard`, desc: 'open the All-in-One Sapphire-style web customizer for every Zuko feature' },
-      { name: `/customize avatar|banner|bio|name|namestyle|view|reset  ·  ${px}customize`, desc: 'customize per-server bot avatar, banner, bio & display name styles' },
+      { name: `/conf menu  ·  /logs  ·  /customize menu  ·  ${px}conf / ${px}logs`, desc: 'interactive Bleed-style menus with dropdowns, pickers & edit buttons' },
+      { name: `/customize avatar|banner|bio|name|namestyle|view|reset  ·  ${px}customize`, desc: 'customize per-server bot avatar, banner, bio & Nitro display name styles' },
       { name: `/conf prefix <symbol|reset>  ·  ${px}prefix`, desc: 'set a custom command prefix for this server' },
       { name: `/conf color <hex|reset>`, desc: 'set the single general embed color across Zuko' },
       { name: `/conf status [status] [type] [text]`, desc: 'change bot status (online/idle/dnd) and activity text' },
