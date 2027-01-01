@@ -1,9 +1,9 @@
 'use strict';
 
 const DB = require('../../db');
-const { EMOJIS, IGNORE_CATEGORIES } = require('../constants');
+const { PREFIX, EMOJIS, IGNORE_CATEGORIES } = require('../constants');
 const {
-  parseHexColor, formatHexColor, getEmbedColor, applyBotPresence, GRANTABLE_COMMANDS,
+  parseHexColor, formatHexColor, getEmbedColor, applyBotPresence, GRANTABLE_COMMANDS, getPrefix, normalizePrefix,
 } = require('../utils');
 const {
   STAFF_ACTION_ORDER, STAFF_ACTION_META, getSetupAdminRoleIds, getStaffModActions,
@@ -44,6 +44,8 @@ function buildFullBotPayload(client, guildId) {
 
   return {
     appearance: {
+      prefix: getPrefix(cfg),
+      default_prefix: PREFIX,
       embed_color: formatHexColor(getEmbedColor(cfg)),
       level_enabled: cfg.level_enabled !== false,
       welcome_enabled: cfg.welcome_enabled !== false,
@@ -156,6 +158,17 @@ async function handleDashboardApiPost(client, guild, pathname, body, actorInfo =
     const d = body.data || {};
     const prevCfg = DB.getConfig(gid) || {};
     const prevLvl = prevCfg.level_enabled !== false;
+
+    if (d.prefix !== undefined) {
+      const rawPx = String(d.prefix || '').trim();
+      if (!rawPx || ['reset', 'default'].includes(rawPx.toLowerCase())) {
+        DB.setConfigField(gid, 'prefix', undefined);
+      } else {
+        const parsedPx = normalizePrefix(rawPx);
+        if (!parsedPx.ok) return { status: 400, data: { error: parsedPx.error } };
+        DB.setConfigField(gid, 'prefix', parsedPx.prefix);
+      }
+    }
 
     if (d.embed_color === 'reset' || d.embed_color === '') {
       DB.setConfigField(gid, 'embed_color', undefined);

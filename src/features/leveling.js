@@ -3,7 +3,7 @@
 const DB = require('../../db');
 const { PREFIX } = require('../constants');
 const {
-  fmt, fmtVoiceMinutes, getEmoji, getEmbedColor, isOwner,
+  fmt, fmtVoiceMinutes, getEmoji, getEmbedColor, isOwner, getPrefix,
 } = require('../utils');
 const { v2Panel, v2Container, v2Text, replyV2, sendV2 } = require('../v2');
 
@@ -487,7 +487,7 @@ async function processLevelMessage(client, message, cfg = null) {
 
   const trimmed = String(message.content || '').trim();
   if (!trimmed) return;
-  if (settings.ignoreCommands && trimmed.startsWith(PREFIX)) return;
+  if (settings.ignoreCommands && trimmed.startsWith(getPrefix(cfg))) return;
   if (DB.isCategoryIgnored(gid, 'leveling', message.channel.id)) return;
 
   const now = message.createdTimestamp || Date.now();

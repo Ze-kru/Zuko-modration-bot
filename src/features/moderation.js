@@ -9,7 +9,7 @@ const DB = require('../../db');
 const { PREFIX } = require('../constants');
 const {
   parseDuration, fmtDuration, getEmoji, getEmbedColor, parseEmojiObject,
-  isOwner, isOwnerOrAdmin, memberHasRole,
+  isOwner, isOwnerOrAdmin, memberHasRole, getPrefix,
 } = require('../utils');
 const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle,
@@ -1603,6 +1603,7 @@ async function handleModPrefixCommand(client, message, command, args, cfg) {
   }
 
   const gid = message.guild.id;
+  const px = getPrefix(cfg);
   const modMember = message.member;
   const cross = getEmoji(cfg, 'cross');
   const check = getEmoji(cfg, 'check');
@@ -1616,7 +1617,7 @@ async function handleModPrefixCommand(client, message, command, args, cfg) {
   if (command === 'ban' || command === 'softban') {
     const id = parseMentionOrId(args[0]);
     if (!id) {
-      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}${command} @user [duration|del:1h|all] [reason]\``));
+      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${px}${command} @user [duration|del:1h|all] [reason]\``));
       return true;
     }
     const targetUser = await client.users.fetch(id).catch(() => null);
@@ -1663,7 +1664,7 @@ async function handleModPrefixCommand(client, message, command, args, cfg) {
   if (command === 'unban') {
     const id = parseMentionOrId(args[0]);
     if (!id) {
-      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}unban <userId> [reason]\``));
+      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${px}unban <userId> [reason]\``));
       return true;
     }
     const res = await executeUnban(message.guild, modMember, { userId: id, reason: args.slice(1).join(' ') || 'No reason provided.' });
@@ -1674,7 +1675,7 @@ async function handleModPrefixCommand(client, message, command, args, cfg) {
   if (command === 'kick') {
     const targetMember = await fetchTargetMember(args[0]);
     if (!targetMember) {
-      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}kick @user [reason]\``));
+      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${px}kick @user [reason]\``));
       return true;
     }
     if (await isTargetImmune(message.guild, targetMember, cfg)) {
@@ -1694,7 +1695,7 @@ async function handleModPrefixCommand(client, message, command, args, cfg) {
     const targetMember = await fetchTargetMember(args[0]);
     const durMs = parseDuration(args[1]);
     if (!targetMember || !durMs) {
-      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}mute @user <duration e.g. 10m|1h|1d> [reason]\``));
+      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${px}mute @user <duration e.g. 10m|1h|1d> [reason]\``));
       return true;
     }
     if (await isTargetImmune(message.guild, targetMember, cfg)) {
@@ -1714,7 +1715,7 @@ async function handleModPrefixCommand(client, message, command, args, cfg) {
   if (command === 'unmute') {
     const targetMember = await fetchTargetMember(args[0]);
     if (!targetMember) {
-      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}unmute @user [reason]\``));
+      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${px}unmute @user [reason]\``));
       return true;
     }
     if (await isTargetImmune(message.guild, targetMember, cfg)) {
@@ -1730,7 +1731,7 @@ async function handleModPrefixCommand(client, message, command, args, cfg) {
     const targetMember = await fetchTargetMember(args[0]);
     const reason = args.slice(1).join(' ').trim();
     if (!targetMember || !reason) {
-      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}warn @user <reason>\``));
+      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${px}warn @user <reason>\``));
       return true;
     }
     if (await isTargetImmune(message.guild, targetMember, cfg)) {
@@ -1782,7 +1783,7 @@ async function handleModPrefixCommand(client, message, command, args, cfg) {
   if (command === 'clearwarns') {
     const id = parseMentionOrId(args[0]);
     if (!id) {
-      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}clearwarns @user\``));
+      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${px}clearwarns @user\``));
       return true;
     }
     if (await isTargetImmune(message.guild, id, cfg)) {
@@ -1797,7 +1798,7 @@ async function handleModPrefixCommand(client, message, command, args, cfg) {
   if (command === 'modlogs') {
     const id = parseMentionOrId(args[0]);
     if (!id) {
-      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}modlogs @user\``));
+      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${px}modlogs @user\``));
       return true;
     }
     const u = await client.users.fetch(id).catch(() => ({ id, tag: id }));
@@ -1821,7 +1822,7 @@ async function handleModPrefixCommand(client, message, command, args, cfg) {
     const num = parseInt(args[0], 10);
     const reason = args.slice(1).join(' ').trim();
     if (!Number.isInteger(num) || !reason) {
-      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}reason <caseNum> <new reason>\``));
+      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${px}reason <caseNum> <new reason>\``));
       return true;
     }
     const updated = DB.updateModCase(gid, num, { reason });
@@ -1870,7 +1871,7 @@ async function handleModPrefixCommand(client, message, command, args, cfg) {
     const raw = (args[0] || '').toLowerCase();
     const sec = raw === 'off' || raw === '0' ? 0 : Math.floor((parseDuration(raw) || 0) / 1000);
     if (!raw || (raw !== 'off' && raw !== '0' && sec <= 0) || sec > 21600) {
-      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}slowmode <5s|1m|1h|off>\` (max 6h).`));
+      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${px}slowmode <5s|1m|1h|off>\` (max 6h).`));
       return true;
     }
     await message.channel.setRateLimitPerUser(sec, `Slowmode by ${modMember.user.tag}`).catch(() => {});
@@ -1895,7 +1896,7 @@ async function handleModPrefixCommand(client, message, command, args, cfg) {
     }
     const targetUser = userId ? await client.users.fetch(userId).catch(() => null) : null;
     if (!targetUser) {
-      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}add @user [#channel]\``));
+      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${px}add @user [#channel]\``));
       return true;
     }
     const res = await executeChannelAdd(message.guild, modMember, targetChannel, targetUser);
@@ -1920,7 +1921,7 @@ async function handleModPrefixCommand(client, message, command, args, cfg) {
       reasonParts.push(tok);
     }
     if (!tokens.length) {
-      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}${command} @user1 @user2 [reason]\``));
+      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${px}${command} @user1 @user2 [reason]\``));
       return true;
     }
     const reasonStr = reasonParts.join(' ') || (command === 'massban' ? 'Mass ban' : 'Mass kick');
@@ -1935,7 +1936,7 @@ async function handleModPrefixCommand(client, message, command, args, cfg) {
     const prem = require('./modPremium');
     const id = parseMentionOrId(args[0]);
     if (!id) {
-      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}${command} @user_or_id [reason]\``));
+      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${px}${command} @user_or_id [reason]\``));
       return true;
     }
     const reasonStr = args.slice(1).join(' ') || 'No reason provided.';
@@ -1966,7 +1967,7 @@ async function handleModPrefixCommand(client, message, command, args, cfg) {
     const prem = require('./modPremium');
     const targetMember = await fetchTargetMember(args[0]);
     if (!targetMember) {
-      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}${command} @user ${command === 'jail' ? '[duration] ' : ''}[reason]\``));
+      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${px}${command} @user ${command === 'jail' ? '[duration] ' : ''}[reason]\``));
       return true;
     }
     if (await isTargetImmune(message.guild, targetMember, cfg)) { await replyImmuneBlocked(message, cfg); return true; }
@@ -1986,7 +1987,7 @@ async function handleModPrefixCommand(client, message, command, args, cfg) {
     const prem = require('./modPremium');
     const targetMember = await fetchTargetMember(args[0]);
     if (!targetMember) {
-      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}strip @user [reason]\``));
+      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${px}strip @user [reason]\``));
       return true;
     }
     if (await isTargetImmune(message.guild, targetMember, cfg)) { await replyImmuneBlocked(message, cfg); return true; }
@@ -2021,7 +2022,7 @@ async function handleModPrefixCommand(client, message, command, args, cfg) {
     const prem = require('./modPremium');
     const targetMember = await fetchTargetMember(args[0]);
     if (!targetMember || !args[1]) {
-      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}forcenick @user <nickname|off>\``));
+      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${px}forcenick @user <nickname|off>\``));
       return true;
     }
     if (await isTargetImmune(message.guild, targetMember, cfg)) { await replyImmuneBlocked(message, cfg); return true; }
@@ -2034,7 +2035,7 @@ async function handleModPrefixCommand(client, message, command, args, cfg) {
     const prem = require('./modPremium');
     const targetMember = await fetchTargetMember(args[0]);
     if (!targetMember) {
-      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}${command} @user ${command.endsWith('unmute') ? '[reason]' : '[duration] [reason]'}\``));
+      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${px}${command} @user ${command.endsWith('unmute') ? '[reason]' : '[duration] [reason]'}\``));
       return true;
     }
     if (await isTargetImmune(message.guild, targetMember, cfg)) { await replyImmuneBlocked(message, cfg); return true; }
@@ -2052,7 +2053,7 @@ async function handleModPrefixCommand(client, message, command, args, cfg) {
       const targetId = parseMentionOrId(args[0]);
       const count = parseInt(args[1] || '50', 10);
       if (!targetId || !Number.isInteger(count) || count < 1 || count > 100) {
-        await replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}purgeuser @user [1-100]\``));
+        await replyV2(message, v2Notice(`${cross}   usage  ·  \`${px}purgeuser @user [1-100]\``));
         return true;
       }
       const filterUser = await client.users.fetch(targetId).catch(() => null);
@@ -2064,7 +2065,7 @@ async function handleModPrefixCommand(client, message, command, args, cfg) {
     }
     const count = parseInt(args[0], 10);
     if (!Number.isInteger(count) || count < 1 || count > 100) {
-      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}${command} <1-100>${command === 'purge' ? ' [@user]' : ''}\``));
+      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${px}${command} <1-100>${command === 'purge' ? ' [@user]' : ''}\``));
       return true;
     }
     const filterId = command === 'purge' ? parseMentionOrId(args[1]) : null;
@@ -2081,7 +2082,7 @@ async function handleModPrefixCommand(client, message, command, args, cfg) {
   if (command === 'nick') {
     const targetMember = await fetchTargetMember(args[0]);
     if (!targetMember) {
-      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}nick @user [new nickname]\` (leave blank to reset)`));
+      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${px}nick @user [new nickname]\` (leave blank to reset)`));
       return true;
     }
     if (await isTargetImmune(message.guild, targetMember, cfg)) {
@@ -2137,7 +2138,7 @@ async function handleModPrefixCommand(client, message, command, args, cfg) {
     if (sub === 'remove' || sub === 'rm' || sub === 'del') {
       const role = await resolveRoleArg(subArgs[0]);
       if (!role) {
-        await replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}temprole remove @role @user1 [@user2...] [reason]\``));
+        await replyV2(message, v2Notice(`${cross}   usage  ·  \`${px}temprole remove @role @user1 [@user2...] [reason]\``));
         return true;
       }
       const targetIds = [];
@@ -2158,9 +2159,9 @@ async function handleModPrefixCommand(client, message, command, args, cfg) {
     if (!role) {
       await replyV2(message, v2Notice(
         `${cross}   usage\n` +
-        `· \`${PREFIX}temprole add @role <duration> @user1 [@user2...] [reason]\`\n` +
-        `· \`${PREFIX}temprole remove @role @user1 [@user2...] [reason]\`\n` +
-        `· \`${PREFIX}temprole list [@user|@role]\``
+        `· \`${px}temprole add @role <duration> @user1 [@user2...] [reason]\`\n` +
+        `· \`${px}temprole remove @role @user1 [@user2...] [reason]\`\n` +
+        `· \`${px}temprole list [@user|@role]\``
       ));
       return true;
     }
@@ -2183,7 +2184,7 @@ async function handleModPrefixCommand(client, message, command, args, cfg) {
     }
 
     if (!durationMs || !targetIds.length) {
-      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}temprole add @role <duration e.g. 24h> @user1 [@user2...] [reason]\``));
+      await replyV2(message, v2Notice(`${cross}   usage  ·  \`${px}temprole add @role <duration e.g. 24h> @user1 [@user2...] [reason]\``));
       return true;
     }
 

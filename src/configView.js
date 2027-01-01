@@ -3,7 +3,7 @@
 const { ComponentType } = require('discord.js');
 const DB = require('../db');
 const { BOT_NAME, IGNORE_CATEGORIES } = require('./constants');
-const { fmt, getEmoji, getEmbedColor, formatHexColor, parseEmojiObject } = require('./utils');
+const { fmt, getEmoji, getEmbedColor, formatHexColor, parseEmojiObject, getPrefix } = require('./utils');
 const {
   STAFF_ACTION_ORDER, STAFF_ACTION_META, getSetupAdminRoleIds, getStaffModActions,
 } = require('./features/moderation');
@@ -111,11 +111,12 @@ function buildConfigSectionBody(guildId, tab, cfg) {
     const hex = formatHexColor(getEmbedColor(cfg));
     const overrides = Object.keys(cfg?.emojis || {}).length;
     return {
-      subtitle: 'general color & emojis',
+      subtitle: 'prefix, general color & emojis',
       body:
+        `${sp}   **server prefix**  ·  \`${getPrefix(cfg)}\`\n` +
         `${sp}   **general embed color**  ·  \`${hex}\`\n` +
         `${sp}   **manual emoji overrides**  ·  \`${overrides}\` slot(s)\n\n` +
-        `-# change color anytime with \`/conf color hex:#18191C\`\n` +
+        `-# change prefix anytime with \`/conf prefix\` or color with \`/conf color hex:#18191C\`\n` +
         `-# sync uploaded portal emojis with \`/conf emojis sync\``,
     };
   }

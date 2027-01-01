@@ -2,11 +2,35 @@
 
 const { ActivityType } = require('discord.js');
 const {
-  OWNER_ID, EMOJIS, DEFAULT_EMBED_COLOR,
+  OWNER_ID, PREFIX, EMOJIS, DEFAULT_EMBED_COLOR,
 } = require('./constants');
 const { hasFakePermission } = require('./features/fakePerms');
 
 const fmt = (n) => Math.round(Number(n) || 0).toLocaleString('en-US');
+
+function normalizePrefix(raw) {
+  const cleaned = String(raw ?? '').trim();
+  if (!cleaned) return { ok: false, error: 'prefix cannot be empty.' };
+  if (cleaned.length > 10) return { ok: false, error: 'prefix can be at most 10 characters long.' };
+  if (/\s/.test(cleaned)) return { ok: false, error: 'prefix cannot contain spaces.' };
+  if (cleaned.startsWith('<@') || cleaned.startsWith('<#')) {
+    return { ok: false, error: 'prefix cannot be a Discord mention.' };
+  }
+  return { ok: true, prefix: cleaned };
+}
+
+function getPrefix(cfgOrGuildId = null) {
+  if (cfgOrGuildId && typeof cfgOrGuildId === 'object') {
+    const p = String(cfgOrGuildId.prefix || '').trim();
+    return p || PREFIX;
+  }
+  if (typeof cfgOrGuildId === 'string' && cfgOrGuildId) {
+    const c = require('../db').getConfig(cfgOrGuildId);
+    const p = String(c?.prefix || '').trim();
+    return p || PREFIX;
+  }
+  return PREFIX;
+}
 
 function getEmoji(cfg, key) {
   return cfg?.emojis?.[key] || EMOJIS[key] || '';
@@ -247,6 +271,8 @@ function applyBotPresence(client, presence = {}) {
 
 module.exports = {
   fmt,
+  normalizePrefix,
+  getPrefix,
   getEmoji,
   isCustomEmojiBound,
   parseEmojiObject,

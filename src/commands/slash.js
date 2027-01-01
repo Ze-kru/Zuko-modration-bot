@@ -4,11 +4,11 @@ const { SlashCommandBuilder, ChannelType, ComponentType, REST, Routes } = requir
 const DB = require('../../db');
 const { logInfo, logError } = require('../logger');
 const {
-  BOT_NAME, EMOJIS, DEFAULT_EMBED_COLOR, IGNORE_CATEGORIES, applyPortalEmojis,
+  BOT_NAME, PREFIX, EMOJIS, DEFAULT_EMBED_COLOR, IGNORE_CATEGORIES, applyPortalEmojis,
 } = require('../constants');
 const {
   fmt, fmtDuration, parseHexColor, formatHexColor, getEmoji, getEmbedColor,
-  isOwner, isOwnerOrAdmin, isAuthorized, GRANTABLE_COMMANDS, hasCommandAccess, applyBotPresence,
+  isOwner, isOwnerOrAdmin, isAuthorized, GRANTABLE_COMMANDS, hasCommandAccess, applyBotPresence, normalizePrefix,
 } = require('../utils');
 const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle,
@@ -125,6 +125,11 @@ function buildSlashCommands(cfg = null) {
       .setName('color')
       .setDescription('Set the single general embed color across Zuko')
       .addStringOption(o => o.setName('hex').setDescription('Hex color (e.g. #18191C) or "reset"').setRequired(true))
+    )
+    .addSubcommand(s => s
+      .setName('prefix')
+      .setDescription('Set a custom command prefix for this server (or "reset")')
+      .addStringOption(o => o.setName('value').setDescription('Prefix (1–10 chars, e.g. !, ?, .) or "reset"').setRequired(true).setMaxLength(10))
     )
     .addSubcommand(s => s
       .setName('staff-role')
@@ -1184,6 +1189,20 @@ async function handleSetupSlash(interaction) {
     }
     DB.setConfigField(gid, 'embed_color', parsed);
     return replyV2(interaction, v2Notice(`${check}   updated general embed color across ${BOT_NAME} to \`${formatHexColor(parsed)}\`.`));
+  }
+
+  if (!group && sub === 'prefix') {
+    const raw = interaction.options.getString('value', true).trim();
+    if (['reset', 'default'].includes(raw.toLowerCase())) {
+      DB.setConfigField(gid, 'prefix', undefined);
+      return replyV2(interaction, v2Notice(`${check}   reset server command prefix to default \`${PREFIX}\`.`));
+    }
+    const parsed = normalizePrefix(raw);
+    if (!parsed.ok) {
+      return replyV2(interaction, v2Notice(`${cross}   ${parsed.error}`), { ephemeral: true });
+    }
+    DB.setConfigField(gid, 'prefix', parsed.prefix);
+    return replyV2(interaction, v2Notice(`${check}   server command prefix set to \`${parsed.prefix}\` *(try \`${parsed.prefix}help\`)*.`));
   }
 
   if (!group && sub === 'leveling') {

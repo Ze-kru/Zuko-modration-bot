@@ -5,7 +5,7 @@ const { logInfo } = require('../logger');
 const { PREFIX, DEFAULT_EMBED_COLOR, BOT_NAME } = require('../constants');
 const {
   fmt, fmtDuration, parseHexColor, formatHexColor, getEmoji, getEmbedColor,
-  isOwner, isOwnerOrAdmin, isAuthorized, hasCommandAccess,
+  isOwner, isOwnerOrAdmin, isAuthorized, hasCommandAccess, getPrefix, normalizePrefix,
 } = require('../utils');
 const { v2Notice, v2Panel, v2Payload, sendV2, replyV2, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('../v2');
 const { sendHelpMenu } = require('../help');
@@ -32,9 +32,10 @@ function parseTargetArgId(arg) {
 }
 
 async function handlePrefixCommand(client, message, cfg, overrideText = null) {
+  const px = getPrefix(cfg);
   const rawBody = overrideText !== null
     ? String(overrideText).trim()
-    : (message.content?.startsWith(PREFIX) ? message.content.slice(PREFIX.length).trim() : '');
+    : (message.content?.startsWith(px) ? message.content.slice(px.length).trim() : '');
   if (!rawBody) return;
 
   const args    = rawBody.split(/\s+/);
@@ -44,8 +45,31 @@ async function handlePrefixCommand(client, message, cfg, overrideText = null) {
   const gid = message.guild.id;
   const check = getEmoji(cfg, 'check');
   const cross = getEmoji(cfg, 'cross');
-  const triggerLabel = overrideText !== null ? `@${BOT_NAME} ${command}` : `${PREFIX}${command}`;
+  const triggerLabel = overrideText !== null ? `@${BOT_NAME} ${command}` : `${px}${command}`;
   logInfo('PREFIX', `${message.author?.tag || message.author?.id} ran ${triggerLabel} in #${message.channel?.name || message.channelId} (${message.guild.name})`);
+
+  if (command === 'prefix' || ((command === 'conf' || command === 'config') && (args[0] || '').toLowerCase() === 'prefix')) {
+    const rawVal = command === 'prefix' ? (args[0] || '').trim() : (args[1] || '').trim();
+    if (!rawVal) {
+      return replyV2(message, v2Notice(
+        `${getEmoji(cfg, 'sparkle')}   **server prefix**  ·  \`${px}\`  *(default: \`${PREFIX}\`)*\n` +
+        `-# admins can change it via \`${px}prefix <symbol|reset>\` or \`/conf prefix\``
+      ));
+    }
+    if (!isOwnerOrAdmin(message.member, cfg)) {
+      return replyV2(message, v2Notice(`${cross}   only admins or the server owner can change this server's prefix.`));
+    }
+    if (['reset', 'default'].includes(rawVal.toLowerCase())) {
+      DB.setConfigField(gid, 'prefix', undefined);
+      return replyV2(message, v2Notice(`${check}   reset server command prefix to default \`${PREFIX}\`.`));
+    }
+    const parsed = normalizePrefix(rawVal);
+    if (!parsed.ok) {
+      return replyV2(message, v2Notice(`${cross}   ${parsed.error}`));
+    }
+    DB.setConfigField(gid, 'prefix', parsed.prefix);
+    return replyV2(message, v2Notice(`${check}   server command prefix set to \`${parsed.prefix}\` *(try \`${parsed.prefix}help\`)*.`));
+  }
 
   if (command === 'dashboard' || command === 'dash' || command === 'web') {
     if (!isOwnerOrAdmin(message.member, cfg)) {
@@ -118,7 +142,7 @@ async function handlePrefixCommand(client, message, cfg, overrideText = null) {
 
   if (command === 'say') {
     if (!hasCommandAccess(message.member, cfg, 'say')) {
-      return replyV2(message, v2Notice(`${cross}   you don't have permission to use \`${PREFIX}say\`.`));
+      return replyV2(message, v2Notice(`${cross}   you don't have permission to use \`${px}say\`.`));
     }
     let targetCh = message.channel;
     let rest = args;
@@ -132,7 +156,7 @@ async function handlePrefixCommand(client, message, cfg, overrideText = null) {
     }
     const text = rest.join(' ').trim();
     if (!text) {
-      return replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}say [#channel] <message>\``));
+      return replyV2(message, v2Notice(`${cross}   usage  ·  \`${px}say [#channel] <message>\``));
     }
     await message.delete().catch(() => {});
     await targetCh.send({
@@ -152,7 +176,7 @@ async function handlePrefixCommand(client, message, cfg, overrideText = null) {
     const chArg = isSend ? args[2] : args[1];
 
     if (!nameArg) {
-      return replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}template send <name> [#channel]\` (upload/manage via \`/template\`)`));
+      return replyV2(message, v2Notice(`${cross}   usage  ·  \`${px}template send <name> [#channel]\` (upload/manage via \`/template\`)`));
     }
     const key = normalizeTemplateKey(nameArg);
     const templates = getGuildTemplates(gid);
@@ -183,7 +207,7 @@ async function handlePrefixCommand(client, message, cfg, overrideText = null) {
 
   if (command === 'whois') {
     if (!hasCommandAccess(message.member, cfg, 'whois')) {
-      return replyV2(message, v2Notice(`${cross}   you don't have permission to use \`${PREFIX}whois\`.`));
+      return replyV2(message, v2Notice(`${cross}   you don't have permission to use \`${px}whois\`.`));
     }
     const idArg = parseTargetArgId(args[0]);
     const targetUser = (idArg ? await client.users.fetch(idArg).catch(() => null) : null) || message.author;
@@ -225,7 +249,7 @@ async function handlePrefixCommand(client, message, cfg, overrideText = null) {
     const label = key.startsWith('admin') ? 'mod admin role' : key.startsWith('mod') ? 'moderator role' : 'staff role';
     const arg = (args[1] || '').trim();
     if (!arg) {
-      return replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}conf ${key} <@role|clear>\``));
+      return replyV2(message, v2Notice(`${cross}   usage  ·  \`${px}conf ${key} <@role|clear>\``));
     }
     if (['clear', 'off', 'none', 'reset'].includes(arg.toLowerCase())) {
       DB.setConfigField(gid, field, undefined);
@@ -282,7 +306,7 @@ async function handlePrefixCommand(client, message, cfg, overrideText = null) {
       return replyV2(message, v2Notice(`${cross}   only admins or the owner can change the general color.`));
     }
     const raw = (args[1] || '').trim();
-    if (!raw) return replyV2(message, v2Notice(`${cross}   usage  ·  \`${PREFIX}conf color <#hex|reset>\``));
+    if (!raw) return replyV2(message, v2Notice(`${cross}   usage  ·  \`${px}conf color <#hex|reset>\``));
     if (raw.toLowerCase() === 'reset') {
       DB.setConfigField(gid, 'embed_color', undefined);
       return replyV2(message, v2Notice(`${check}   reset general embed color to \`${formatHexColor(DEFAULT_EMBED_COLOR)}\`.`));

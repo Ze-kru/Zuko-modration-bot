@@ -289,7 +289,8 @@ function renderOverview() {
     + '<div class="toggle-row"><div><span>Anti-Raid Shield</span><small>' + (sec.antiraid.enabled ? sec.antiraid.threshold + '/' + Math.round(sec.antiraid.windowMs/1000) + 's → ' + sec.antiraid.punishment : 'Standby / Disabled') + '</small></div><button class="btn" onclick="setSection(\\'security\\')">Configure</button></div>'
     + '<div class="toggle-row"><div><span>Scam &amp; Auto-Filters</span><small>Scam: ' + (sec.filter.scamEnabled ? 'ON' : 'OFF') + ' · ' + sec.filter.words.length + ' blocked words</small></div><button class="btn" onclick="setSection(\\'security\\')">Configure</button></div>'
     + '</div>'
-    + '<div class="card"><h3>Quick ' + (DATA.auth?.isBotOwner ? 'Presence &amp; Color' : 'Server Theme') + '</h3>'
+    + '<div class="card"><h3>Quick ' + (DATA.auth?.isBotOwner ? 'Presence, Prefix &amp; Color' : 'Server Prefix &amp; Theme') + '</h3>'
+    + '<div class="field"><label>Server Command Prefix (default: ' + h(app.default_prefix || '-') + ')</label><input id="ov_prefix" type="text" maxlength="10" value="' + h(app.prefix || app.default_prefix || '-') + '"></div>'
     + '<div class="field"><label>Server Embed Color</label><input id="ov_color" type="text" value="' + h(app.embed_color) + '"></div>'
     + (DATA.auth?.isBotOwner
       ? '<div class="field"><label>Bot Status (Bot Owner Only)</label><select id="ov_status"><option value="online"' + (app.presence_status==='online'?' selected':'') + '>Online</option><option value="idle"' + (app.presence_status==='idle'?' selected':'') + '>Idle</option><option value="dnd"' + (app.presence_status==='dnd'?' selected':'') + '>DND</option><option value="invisible"' + (app.presence_status==='invisible'?' selected':'') + '>Invisible</option></select></div>'
@@ -301,7 +302,10 @@ function renderOverview() {
 
 async function saveQuickOverview() {
   try {
-    const payloadData = { embed_color: document.getElementById('ov_color').value };
+    const payloadData = {
+      prefix: document.getElementById('ov_prefix').value,
+      embed_color: document.getElementById('ov_color').value,
+    };
     if (DATA.auth?.isBotOwner && document.getElementById('ov_status')) {
       payloadData.presence_status = document.getElementById('ov_status').value;
       payloadData.presence_type = DATA.appearance.presence_type === 'none' && document.getElementById('ov_text').value ? 'watching' : DATA.appearance.presence_type;
@@ -326,7 +330,8 @@ function renderAppearance() {
     : '';
 
   return '<div class="split"><div>'
-    + '<div class="card"><h3>Server Theme Color (Components V2)</h3>'
+    + '<div class="card"><h3>Server Prefix &amp; Theme Color (Components V2)</h3>'
+    + '<div class="field"><label>Server Command Prefix (1–10 chars, default: ' + h(a.default_prefix || '-') + ')</label><input id="ap_prefix" type="text" maxlength="10" value="' + h(a.prefix || a.default_prefix || '-') + '"></div>'
     + '<div class="row2"><div class="field"><label>Hex Color Picker</label><input id="ap_picker" type="color" style="height:40px;width:100%;background:var(--input);border:1px solid var(--border);border-radius:8px;padding:3px" value="' + h(a.embed_color) + '" oninput="document.getElementById(\\'ap_hex\\').value=this.value.toUpperCase();updateThemePreview()"></div>'
     + '<div class="field"><label>Hex Code</label><input id="ap_hex" type="text" value="' + h(a.embed_color) + '" oninput="updateThemePreview()"></div></div>'
     + '<div class="toggle-row"><div><span>Leveling Module Enabled</span><small>When off, hides /level slash command, help entries &amp; profile lines</small></div><input id="ap_lvl" type="checkbox"' + (a.level_enabled?' checked':'') + '></div>'
@@ -371,6 +376,7 @@ async function saveAppearance(colorMode) {
     if (val) emojis[el.dataset.slot] = val;
   });
   const payloadData = {
+    prefix: document.getElementById('ap_prefix').value,
     embed_color: colorMode === 'reset' ? 'reset' : document.getElementById('ap_hex').value,
     level_enabled: document.getElementById('ap_lvl').checked,
     welcome_enabled: document.getElementById('ap_wel').checked,

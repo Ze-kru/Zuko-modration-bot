@@ -9,7 +9,7 @@ const { PREFIX } = require('../constants');
 const { logInfo, logWarn, logError } = require('../logger');
 const {
   fmtDuration, parseHexColor, parseEmojiObject, getEmoji, getEmbedColor,
-  isOwner, isOwnerOrAdmin, isAuthorized, memberHasRole,
+  isOwner, isOwnerOrAdmin, isAuthorized, memberHasRole, getPrefix,
 } = require('../utils');
 const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle,
@@ -1710,6 +1710,7 @@ async function handleTicketPrefix(message, command, args, cfg) {
   if (!ticketCmds.includes(command)) return false;
 
   const gid = message.guild.id;
+  const px = getPrefix(cfg);
   const cross = getEmoji(cfg, 'cross');
   const check = getEmoji(cfg, 'check');
   const tCfg = getTicketConfig(gid);
@@ -1762,7 +1763,7 @@ async function handleTicketPrefix(message, command, args, cfg) {
     const targetId = (args[0] || '').toLowerCase();
     const panel = (targetId && tCfg.panels.find(p => p.id === targetId || p.name.toLowerCase().includes(targetId))) || tCfg.panels[0];
     if (!panel) {
-      await replyV2(message, v2Notice(`${cross}   no ticket panels configured — admins can run \`${PREFIX}ticket quicksetup\`.`));
+      await replyV2(message, v2Notice(`${cross}   no ticket panels configured — admins can run \`${px}ticket quicksetup\`.`));
       return true;
     }
     const res = await openTicketFromPanel(message.guild, message.member, panel, [], { sourceChannel: message.channel });
@@ -1822,7 +1823,7 @@ async function handleTicketPrefix(message, command, args, cfg) {
   if (command === 'trename' || command === 'rename') {
     if (!isStaff) { await replyV2(message, v2Notice(`${cross}   staff only.`)); return true; }
     const cleaned = args.join('-').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 90);
-    if (!cleaned) { await replyV2(message, v2Notice(`${cross}   usage: \`${PREFIX}trename <new-name>\``)); return true; }
+    if (!cleaned) { await replyV2(message, v2Notice(`${cross}   usage: \`${px}trename <new-name>\``)); return true; }
     await message.channel.setName(cleaned).catch(() => {});
     await replyV2(message, v2Notice(`${check}   renamed to **#${cleaned}**.`));
     return true;

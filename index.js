@@ -5,7 +5,7 @@ const { Client, GatewayIntentBits, Partials, Events, AuditLogEvent, Options, ver
 const DB = require('./db');
 const { BOT_NAME, PREFIX, OWNER_ID } = require('./src/constants');
 const { logInfo, logWarn, logError } = require('./src/logger');
-const { applyBotPresence, getEmoji } = require('./src/utils');
+const { applyBotPresence, getEmoji, getPrefix } = require('./src/utils');
 const { v2Notice, replyV2 } = require('./src/v2');
 const { reconcileAllModTimers, enforceActiveMuteOnJoin, startModSweeper } = require('./src/features/moderation');
 const { enforceJailAndForcedNickOnJoin, enforceForcedNickOnUpdate } = require('./src/features/modPremium');
@@ -301,7 +301,8 @@ client.on('messageCreate', async (message) => {
   }
 
   if (!message.author?.bot && message.content) {
-    if (message.content.startsWith(PREFIX)) {
+    const px = getPrefix(cfg);
+    if (message.content.startsWith(px)) {
       await handlePrefixCommand(client, message, cfg).catch(err =>
         console.error('[Prefix] Error:', err)
       );
@@ -315,7 +316,7 @@ client.on('messageCreate', async (message) => {
         if (!after) {
           const sp = getEmoji(cfg, 'sparkle');
           await replyV2(message, v2Notice(
-            `${sp}   prefix is \`${PREFIX}\`  ·  try \`/help\` or \`@${BOT_NAME} help\``
+            `${sp}   prefix is \`${px}\`  ·  try \`/help\` or \`@${BOT_NAME} help\``
           ), { allowedMentions: { parse: [] } }).catch(() => {});
           return;
         }

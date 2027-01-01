@@ -3,13 +3,14 @@
 const { ComponentType } = require('discord.js');
 const DB = require('../db');
 const { BOT_NAME, PREFIX } = require('./constants');
-const { getEmoji, getEmbedColor, parseEmojiObject } = require('./utils');
+const { getEmoji, getEmbedColor, parseEmojiObject, getPrefix } = require('./utils');
 const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle,
   v2Container, v2Text, v2Separator, v2Payload, replyV2,
 } = require('./v2');
 
-const HELP_CATEGORIES = [
+function buildHelpCategories(px) {
+  return [
   {
     id: 'moderation',
     label: 'moderation',
@@ -30,10 +31,10 @@ const HELP_CATEGORIES = [
     commands: [
       { name: `/lock · /unlock · /lockdown start|end`, desc: 'lock one channel or all public text channels server-wide' },
       { name: `/hide · /unhide · /slowmode · /nuke`, desc: 'hide channels, set slowmode, or clone-nuke a channel' },
-      { name: `/add @user [#channel]  ·  ${PREFIX}add`, desc: 'add a user to a channel with basic chat & attach file permissions' },
+      { name: `/add @user [#channel]  ·  ${px}add`, desc: 'add a user to a channel with basic chat & attach file permissions' },
       { name: `/purge [has:links|images|embeds|mentions]`, desc: 'bulk delete recent messages (-purgebots, -purgelinks, -purgeimages)' },
-      { name: `/nick @user [name]  ·  ${PREFIX}nick`, desc: 'change or reset member nickname' },
-      { name: `/temprole add|remove|list  ·  ${PREFIX}tr`, desc: 'assign or remove temporary roles' },
+      { name: `/nick @user [name]  ·  ${px}nick`, desc: 'change or reset member nickname' },
+      { name: `/temprole add|remove|list  ·  ${px}tr`, desc: 'assign or remove temporary roles' },
     ],
   },
   {
@@ -45,7 +46,7 @@ const HELP_CATEGORIES = [
       { name: `/new [panel]  ·  /ticket panel send|list`, desc: 'open a ticket or post a panel card in a channel' },
       { name: `/ticket claim|unclaim  ·  /ticket close|requestclose`, desc: 'claim a ticket, close with transcript + DM rating, or ask opener to confirm' },
       { name: `/ticket reopen · delete · add · remove · rename · move · priority`, desc: 'full staff controls inside ticket channels & threads' },
-      { name: `/ticket transcript  ·  ${PREFIX}close · ${PREFIX}claim`, desc: 'generate HTML + web transcripts anytime' },
+      { name: `/ticket transcript  ·  ${px}close · ${px}claim`, desc: 'generate HTML + web transcripts anytime' },
     ],
   },
   {
@@ -57,7 +58,7 @@ const HELP_CATEGORIES = [
       { name: `/template create|set-json <name> [channel] [file]`, desc: 'upload embed/V2 JSON (.json file or paste) with optional set channel' },
       { name: `/template send <name> [channel]`, desc: 'post saved JSON template to its set channel (or target channel)' },
       { name: `/template set-channel · edit · preview · list · json · delete`, desc: 'manage saved JSON templates' },
-      { name: `/whois [@user]  ·  ${PREFIX}whois [@user]`, desc: 'inspect member info, roles & activity' },
+      { name: `/whois [@user]  ·  ${px}whois [@user]`, desc: 'inspect member info, roles & activity' },
     ],
   },
   {
@@ -65,14 +66,15 @@ const HELP_CATEGORIES = [
     label: 'setup & leveling',
     emojiKey: 'sparkle',
     commands: [
-      { name: `/dashboard [section]  ·  ${PREFIX}dashboard`, desc: 'open the All-in-One Sapphire-style web customizer for every Zuko feature' },
+      { name: `/dashboard [section]  ·  ${px}dashboard`, desc: 'open the All-in-One Sapphire-style web customizer for every Zuko feature' },
+      { name: `/conf prefix <symbol|reset>  ·  ${px}prefix`, desc: 'set a custom command prefix for this server' },
       { name: `/conf color <hex|reset>`, desc: 'set the single general embed color across Zuko' },
       { name: `/conf status [status] [type] [text]`, desc: 'change bot status (online/idle/dnd) and activity text' },
       { name: `/conf leveling [enabled]`, desc: 'enable or disable leveling, /level slash command & level display' },
       { name: `/conf antinuke config|whitelist|status`, desc: 'compromised admin/bot protection (Server/Bot Owner only)' },
-      { name: `/conf antiraid config|state|whitelist  ·  ${PREFIX}raidmode`, desc: 'mass-join raid shield, age gate & emergency channel lockdown' },
-      { name: `/filter add|toggle|config|exempt  ·  ${PREFIX}filter`, desc: 'scam/phishing detection, words, invites, spam & role/user exemptions' },
-      { name: `/fakeperm add|remove|list|perms  ·  ${PREFIX}fakeperm`, desc: 'grant bot-only permissions to roles/users (Owner only)' },
+      { name: `/conf antiraid config|state|whitelist  ·  ${px}raidmode`, desc: 'mass-join raid shield, age gate & emergency channel lockdown' },
+      { name: `/filter add|toggle|config|exempt  ·  ${px}filter`, desc: 'scam/phishing detection, words, invites, spam & role/user exemptions' },
+      { name: `/fakeperm add|remove|list|perms  ·  ${px}fakeperm`, desc: 'grant bot-only permissions to roles/users (Owner only)' },
       { name: `/conf staff-role · /conf mod · /conf action`, desc: 'set staff/mod/admin roles & toggle which mod commands staff can run' },
       { name: `/conf view`, desc: 'inspect all server configuration tabs' },
       { name: `/conf welcome ...`, desc: 'welcome toggle, channel, JSON code/file, onboarding wait & leave delete', requiresWelcome: true },
@@ -82,15 +84,19 @@ const HELP_CATEGORIES = [
       { name: `/conf emojis sync|list|set|reset`, desc: 'sync Developer Portal emojis or override slots' },
       { name: `/level channel|config|role|reset|ignore`, desc: 'configure text + 5-min voice leveling & role rewards', requiresLevel: true },
       { name: `/message-scan · /access · /ignore`, desc: 'scan history, grant command access & ignore channels' },
-      { name: `${PREFIX}<cmd>  ·  @${BOT_NAME} <cmd>`, desc: 'prefix & mention trigger supported for staff/mod commands' },
+      { name: `${px}<cmd>  ·  @${BOT_NAME} <cmd>`, desc: 'prefix & mention trigger supported for staff/mod commands' },
     ],
   },
-];
+  ];
+}
+
+const HELP_CATEGORIES = buildHelpCategories(PREFIX);
 
 function getHelpCategories(cfg) {
   const lvlEnabled = cfg?.level_enabled !== false;
   const welcomeEnabled = cfg?.welcome_enabled !== false;
-  return HELP_CATEGORIES.map(cat => ({
+  const px = getPrefix(cfg);
+  return buildHelpCategories(px).map(cat => ({
     ...cat,
     label: !lvlEnabled && cat.id === 'setup' ? 'setup' : cat.label,
     commands: cat.commands.filter(c => (lvlEnabled || !c.requiresLevel) && (welcomeEnabled || !c.requiresWelcome)),
