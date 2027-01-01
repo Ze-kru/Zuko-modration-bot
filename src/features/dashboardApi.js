@@ -18,7 +18,7 @@ const { getLevelSettings, getLevelRoleMap } = require('./leveling');
 const { getGuildTemplates, normalizeTemplateKey, parseTemplateInput, buildTemplateMessagePayload } = require('./templates');
 const { buildWelcomePayload } = require('./welcome');
 const {
-  STYLE_META, getStoredBotProfile, applyGuildBotProfile, resetGuildBotProfile,
+  DISCORD_FONTS, DISCORD_EFFECTS, STYLE_META, getStoredBotProfile, applyGuildBotProfile, resetGuildBotProfile,
 } = require('./botCustomize');
 
 function buildFullBotPayload(client, guildId) {
@@ -64,7 +64,10 @@ function buildFullBotPayload(client, guildId) {
         live_nick: me?.displayName || storedBp.nick || client.user?.username || 'Zuko',
         live_avatar: me?.avatarURL?.({ size: 256, forceStatic: false }) || storedBp.avatar_url || '',
         live_banner: me?.bannerURL?.({ size: 512, forceStatic: false }) || storedBp.banner_url || '',
+        ns_colors_hex: (storedBp.display_name_style?.colors || [0x6B0000, 0xFF5555]).map(formatHexColor).join(', '),
       },
+      discord_fonts: DISCORD_FONTS,
+      discord_effects: DISCORD_EFFECTS,
       style_catalog: STYLE_META,
     },
     moderation: {
@@ -237,8 +240,10 @@ async function handleDashboardApiPost(client, guild, pathname, body, actorInfo =
     if (d.reset_name) opts.resetName = true;
     else {
       if (d.name !== undefined && String(d.name).trim()) opts.name = d.name;
-      if (d.style !== undefined) opts.style = d.style;
+      if (d.unicode_style !== undefined) opts.unicodeStyle = d.unicode_style;
     }
+    if (d.reset_name_style) opts.resetNameStyle = true;
+    else if (d.name_style && typeof d.name_style === 'object') opts.nameStyle = d.name_style;
     const res = await applyGuildBotProfile(guild, { id: actorInfo.uid || 'web', tag: actorInfo.userTag || 'Dashboard Admin' }, opts);
     return { status: res.ok ? 200 : 400, data: res.ok ? res : { error: res.error } };
   }

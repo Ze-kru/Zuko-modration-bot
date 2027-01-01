@@ -26,7 +26,9 @@ const { handleFakePermPrefix } = require('../features/fakePerms');
 const { handleTicketPrefix } = require('../features/tickets');
 const { signDashboardUrl, isOAuthConfigured } = require('../features/ticketLinks');
 const {
-  STYLE_META, applyGuildBotProfile, resetGuildBotProfile, buildCustomizeViewPanel, buildStyleCatalogPanel,
+  DISCORD_FONTS, DISCORD_EFFECTS, STYLE_META, normalizeFontKey, normalizeEffectKey,
+  applyGuildBotProfile, resetGuildBotProfile, buildNameStyleStudioMessage,
+  buildCustomizeViewPanel, buildStyleCatalogPanel,
 } = require('../features/botCustomize');
 
 function parseTargetArgId(arg) {
@@ -126,12 +128,12 @@ async function handlePrefixCommand(client, message, cfg, overrideText = null) {
     const isResetWord = ['reset', 'clear', 'none', 'off', 'default'].includes(firstTok);
 
     if (sub === 'view' || sub === 'show') {
-      return replyV2(message, buildCustomizeViewPanel(message.guild, cfg), { allowedMentions: { parse: [] } });
+      return replyV2(message, buildCustomizeViewPanel(message.guild, cfg, message.author.id), { allowedMentions: { parse: [] } });
     }
     if (sub === 'reset') {
       const res = await resetGuildBotProfile(message.guild, message.author);
       return replyV2(message, v2Notice(
-        res.ok ? `${check}   reset ${BOT_NAME}'s server avatar, banner, bio & nickname.` : `${cross}   ${res.error}`
+        res.ok ? `${check}   reset ${BOT_NAME}'s server avatar, banner, bio, nickname & name style.` : `${cross}   ${res.error}`
       ));
     }
     if (['avatar', 'pfp', 'av', 'banner'].includes(sub)) {
@@ -161,23 +163,41 @@ async function handlePrefixCommand(client, message, cfg, overrideText = null) {
       const res = await applyGuildBotProfile(message.guild, message.author, isResetWord && rest.length === 1 ? { resetName: true } : { name: rest.join(' ') });
       return replyV2(message, v2Notice(res.ok ? `${check}   ${res.profile?.nick ? `server display name set to **${res.profile.nick}**` : 'reset server nickname'}.` : `${cross}   ${res.error}`));
     }
-    if (['namestyle', 'style', 'font', 'styles'].includes(sub)) {
-      if (!rest.length || ['list', 'help'].includes(firstTok)) {
-        const sample = rest.length > 1 ? rest.slice(1).join(' ') : BOT_NAME;
-        return replyV2(message, buildStyleCatalogPanel(cfg, sample));
+    if (['namestyle', 'style', 'font', 'styles', 'ns'].includes(sub)) {
+      if (!rest.length) {
+        return message.reply(buildNameStyleStudioMessage(message.guild, message.author.id, cfg)).catch(() => null);
       }
-      const styleKey = firstTok;
-      if (!STYLE_META[styleKey]) {
-        return replyV2(message, v2Notice(`${cross}   unknown style \`${styleKey}\` — run \`${px}customize namestyle list\` to see all styles.`));
+      if (['list', 'help'].includes(firstTok)) {
+        return replyV2(message, buildStyleCatalogPanel(cfg));
       }
-      const customBase = rest.slice(1).join(' ').trim();
+      if (isResetWord && rest.length === 1) {
+        const res = await applyGuildBotProfile(message.guild, message.author, { resetNameStyle: true });
+        return replyV2(message, v2Notice(res.ok ? `${check}   reset ${BOT_NAME}'s display name style.` : `${cross}   ${res.error}`));
+      }
+      const fontKey = normalizeFontKey(firstTok);
+      if (!fontKey) {
+        if (STYLE_META[firstTok]) {
+          const customBase = rest.slice(1).join(' ').trim();
+          const res = await applyGuildBotProfile(message.guild, message.author, {
+            unicodeStyle: firstTok,
+            ...(customBase ? { name: customBase } : {}),
+          });
+          return replyV2(message, v2Notice(
+            res.ok ? `${check}   display name set to **${res.profile.nick}** *(${STYLE_META[firstTok].label})*.` : `${cross}   ${res.error}`
+          ));
+        }
+        return replyV2(message, v2Notice(`${cross}   unknown font \`${firstTok}\` — run \`${px}customize namestyle\` or \`${px}customize namestyle list\`.`));
+      }
+      const secondTok = (rest[1] || '').trim().toLowerCase();
+      const effKey = normalizeEffectKey(secondTok) || 'solid';
+      const colorStartIdx = normalizeEffectKey(secondTok) ? 2 : 1;
+      const rawColors = rest.slice(colorStartIdx).join(' ');
       const res = await applyGuildBotProfile(message.guild, message.author, {
-        style: styleKey,
-        ...(customBase ? { name: customBase } : {}),
+        nameStyle: { font: fontKey, effect: effKey, colors: rawColors },
       });
       return replyV2(message, v2Notice(
         res.ok
-          ? `${check}   display name set to **${res.profile.nick}** *(${STYLE_META[styleKey].label})*.`
+          ? `${check}   applied **${DISCORD_FONTS[fontKey].label} · ${DISCORD_EFFECTS[effKey].label}** to ${BOT_NAME}.`
           : `${cross}   ${res.error}`
       ));
     }

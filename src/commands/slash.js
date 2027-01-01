@@ -24,7 +24,9 @@ const {
 } = require('./modSlash');
 const { sendWhoisCard } = require('../features/whois');
 const {
-  STYLE_META, applyGuildBotProfile, resetGuildBotProfile, applyGlobalBotProfile, buildCustomizeViewPanel,
+  DISCORD_FONTS, DISCORD_EFFECTS, STYLE_META, parseStyleColors,
+  applyGuildBotProfile, resetGuildBotProfile, applyGlobalBotProfile,
+  buildNameStyleStudioMessage, handleCustomizeInteraction, buildCustomizeViewPanel,
 } = require('../features/botCustomize');
 const {
   downloadAttachmentText, downloadAttachmentBuffer, parseTemplateInput,
@@ -787,14 +789,22 @@ function buildSlashCommands(cfg = null) {
     ))
     .addBooleanOption(o => o.setName('regenerate').setDescription('Invalidate old dashboard links & issue a fresh token'));
 
-  const styleChoices = Object.entries(STYLE_META).map(([value, m]) => ({
+  const discordFontChoices = Object.entries(DISCORD_FONTS).map(([value, m]) => ({
+    name: `${m.label} — ${m.desc}`.slice(0, 100),
+    value,
+  }));
+  const discordEffectChoices = Object.entries(DISCORD_EFFECTS).map(([value, m]) => ({
+    name: `${m.label} — ${m.desc}`.slice(0, 100),
+    value,
+  }));
+  const unicodeFontChoices = Object.entries(STYLE_META).map(([value, m]) => ({
     name: `${m.label} (${m.sample})`,
     value,
   }));
 
   const customizeCmd = new SlashCommandBuilder()
     .setName('customize')
-    .setDescription('Customize Zuko per-server avatar, banner, bio & stylized display name (Bleed-style)')
+    .setDescription('Customize Zuko per-server avatar, banner, bio & Nitro display name styles (Bleed-style)')
     .addSubcommand(s => s
       .setName('avatar')
       .setDescription('Set Zuko server avatar (PNG, JPG, WEBP, or animated GIF)')
@@ -817,19 +827,21 @@ function buildSlashCommands(cfg = null) {
     )
     .addSubcommand(s => s
       .setName('name')
-      .setDescription('Set Zuko server nickname with optional display name font style')
+      .setDescription('Set Zuko server nickname (or reset)')
       .addStringOption(o => o.setName('text').setDescription('Display name / nickname (max 32 chars)').setMaxLength(32))
-      .addStringOption(o => o.setName('style').setDescription('Display name font style').addChoices(...styleChoices))
+      .addStringOption(o => o.setName('unicode_font').setDescription('Optional Unicode font transform').addChoices(...unicodeFontChoices))
       .addBooleanOption(o => o.setName('reset').setDescription('Reset server nickname'))
     )
     .addSubcommand(s => s
       .setName('namestyle')
-      .setDescription('Apply an aesthetic font style to Zuko server display name')
-      .addStringOption(o => o.setName('style').setDescription('Font style preset').setRequired(true).addChoices(...styleChoices))
-      .addStringOption(o => o.setName('name').setDescription('Optional base name (defaults to Zuko / current name)').setMaxLength(32))
+      .setDescription('Open Bleed-style Discord Display Name Style studio (12 fonts, 7 effects, colors)')
+      .addStringOption(o => o.setName('font').setDescription('Discord Font (gg sans, Tempo, Sakura, Headbang, etc.)').addChoices(...discordFontChoices))
+      .addStringOption(o => o.setName('effect').setDescription('Discord Effect (Solid, Gradient, Neon, Toon, Pop, Gummy, Prism)').addChoices(...discordEffectChoices))
+      .addStringOption(o => o.setName('colors').setDescription('Comma-separated hex colors (1 for Solid/Neon/etc, 2 for Gradient, up to 5 for Prism)'))
+      .addBooleanOption(o => o.setName('reset').setDescription('Remove Nitro display name style'))
     )
-    .addSubcommand(s => s.setName('view').setDescription('Preview Zuko current per-server avatar, banner, bio & style'))
-    .addSubcommand(s => s.setName('reset').setDescription('Reset all per-server Zuko profile customizations (avatar, banner, bio, name)'))
+    .addSubcommand(s => s.setName('view').setDescription('Preview Zuko current per-server avatar, banner, bio & Nitro style'))
+    .addSubcommand(s => s.setName('reset').setDescription('Reset all per-server Zuko profile customizations (avatar, banner, bio, name, style)'))
     .addSubcommandGroup(g => g
       .setName('global')
       .setDescription('Bot Owner ONLY: update Zuko global profile across all servers')
@@ -851,6 +863,14 @@ function buildSlashCommands(cfg = null) {
         .setName('username')
         .setDescription('Set global bot username (Bot Owner only)')
         .addStringOption(o => o.setName('name').setDescription('New global username (2–32 chars)').setRequired(true).setMinLength(2).setMaxLength(32))
+      )
+      .addSubcommand(s => s
+        .setName('namestyle')
+        .setDescription('Set global Discord Nitro display name style (Bot Owner only)')
+        .addStringOption(o => o.setName('font').setDescription('Discord Font').addChoices(...discordFontChoices))
+        .addStringOption(o => o.setName('effect').setDescription('Discord Effect').addChoices(...discordEffectChoices))
+        .addStringOption(o => o.setName('colors').setDescription('Comma-separated hex colors'))
+        .addBooleanOption(o => o.setName('reset').setDescription('Clear global display name style'))
       )
     );
 
@@ -1411,6 +1431,7 @@ async function handleSlashInteraction(client, interaction) {
   }
 
   if (interaction.isModalSubmit()) {
+    if (await handleCustomizeInteraction(interaction)) return;
     if (await handleTicketModal(interaction)) return;
     if (interaction.customId === 'welcome:modal:json') return handleWelcomeModalSubmit(interaction);
     if (interaction.customId?.startsWith('tpl:modal:')) return handleTemplateModalSubmit(interaction);
@@ -1419,11 +1440,13 @@ async function handleSlashInteraction(client, interaction) {
   }
 
   if (interaction.isStringSelectMenu()) {
+    if (await handleCustomizeInteraction(interaction)) return;
     if (await handleTicketSelect(interaction)) return;
     return;
   }
 
   if (interaction.isButton()) {
+    if (await handleCustomizeInteraction(interaction)) return;
     if (await handleTicketButton(interaction)) return;
     if (interaction.customId === 'welcome_ping' || interaction.customId === 'p_364463715065532423') {
       return handleWelcomeQuickPingButton(interaction);
@@ -1487,17 +1510,63 @@ async function handleSlashInteraction(client, interaction) {
           res.ok ? `${check}   updated ${BOT_NAME}'s global username to \`${uname}\`.` : `${cross}   ${res.error}`
         ), { ephemeral: true });
       }
+      if (sub === 'namestyle') {
+        const reset = interaction.options.getBoolean('reset');
+        const font = interaction.options.getString('font') || 'gg_sans';
+        const effect = interaction.options.getString('effect') || 'solid';
+        const colors = interaction.options.getString('colors') || '';
+        const res = await applyGlobalBotProfile(
+          interaction.client,
+          interaction.user,
+          reset ? { resetNameStyle: true } : { nameStyle: { font, effect, colors } }
+        );
+        return replyV2(interaction, v2Notice(
+          res.ok
+            ? (reset
+                ? `${check}   cleared ${BOT_NAME}'s global display name style.`
+                : `${check}   updated ${BOT_NAME}'s global display name style to **${DISCORD_FONTS[font]?.label} · ${DISCORD_EFFECTS[effect]?.label}**.`)
+            : `${cross}   ${res.error}`
+        ), { ephemeral: true });
+      }
     }
 
     if (sub === 'view') {
-      return replyV2(interaction, buildCustomizeViewPanel(interaction.guild, cfg), { allowedMentions: { parse: [] } });
+      return replyV2(interaction, buildCustomizeViewPanel(interaction.guild, cfg, interaction.user.id), { allowedMentions: { parse: [] } });
+    }
+
+    if (sub === 'namestyle') {
+      const reset = interaction.options.getBoolean('reset');
+      const font = interaction.options.getString('font');
+      const effect = interaction.options.getString('effect');
+      const colors = interaction.options.getString('colors');
+      if (!reset && !font && !effect && colors === null) {
+        return interaction.reply({
+          ...buildNameStyleStudioMessage(interaction.guild, interaction.user.id, cfg),
+          ephemeral: true,
+        }).catch(() => {});
+      }
+      await interaction.deferReply({ ephemeral: true });
+      if (reset) {
+        const res = await applyGuildBotProfile(interaction.guild, interaction.user, { resetNameStyle: true });
+        return replyV2(interaction, v2Notice(
+          res.ok ? `${check}   reset ${BOT_NAME}'s display name style in **${interaction.guild.name}**.` : `${cross}   ${res.error}`
+        ), { ephemeral: true });
+      }
+      const res = await applyGuildBotProfile(interaction.guild, interaction.user, {
+        nameStyle: { font: font || 'gg_sans', effect: effect || 'solid', colors: colors || '' },
+      });
+      return replyV2(interaction, v2Notice(
+        res.ok
+          ? `${check}   applied **${DISCORD_FONTS[res.profile.display_name_style.font]?.label} · ${DISCORD_EFFECTS[res.profile.display_name_style.effect]?.label}** (${res.profile.display_name_style.colors.map(c => `\`${formatHexColor(c)}\``).join(', ')}) to ${BOT_NAME}.`
+          : `${cross}   ${res.error}`
+      ), { ephemeral: true });
     }
 
     await interaction.deferReply({ ephemeral: true });
     if (sub === 'reset') {
       const res = await resetGuildBotProfile(interaction.guild, interaction.user);
       return replyV2(interaction, v2Notice(
-        res.ok ? `${check}   reset ${BOT_NAME}'s per-server avatar, banner, bio & nickname to default.` : `${cross}   ${res.error}`
+        res.ok ? `${check}   reset ${BOT_NAME}'s per-server avatar, banner, bio, nickname & name style.` : `${cross}   ${res.error}`
       ), { ephemeral: true });
     }
 
@@ -1533,23 +1602,23 @@ async function handleSlashInteraction(client, interaction) {
       ), { ephemeral: true });
     }
 
-    if (sub === 'name' || sub === 'namestyle') {
-      const reset = sub === 'name' ? interaction.options.getBoolean('reset') : false;
-      const text = sub === 'name' ? interaction.options.getString('text') : interaction.options.getString('name');
-      const style = interaction.options.getString('style');
-      if (!reset && text === null && !style) {
-        return replyV2(interaction, v2Notice(`${cross}   provide \`text\`, choose a \`style\`, or set \`reset: True\`.`), { ephemeral: true });
+    if (sub === 'name') {
+      const reset = interaction.options.getBoolean('reset');
+      const text = interaction.options.getString('text');
+      const unicodeStyle = interaction.options.getString('unicode_font');
+      if (!reset && text === null && !unicodeStyle) {
+        return replyV2(interaction, v2Notice(`${cross}   provide \`text\`, choose a \`unicode_font\`, or set \`reset: True\`.`), { ephemeral: true });
       }
       const res = await applyGuildBotProfile(
         interaction.guild,
         interaction.user,
-        reset ? { resetName: true } : { ...(text !== null ? { name: text } : {}), ...(style ? { style } : {}) }
+        reset ? { resetName: true } : { ...(text !== null ? { name: text } : {}), ...(unicodeStyle ? { unicodeStyle } : {}) }
       );
       return replyV2(interaction, v2Notice(
         res.ok
           ? (reset
               ? `${check}   reset ${BOT_NAME}'s server nickname.`
-              : `${check}   updated ${BOT_NAME}'s server display name to **${res.profile.nick}** *(${STYLE_META[res.profile.name_style]?.label || 'Plain'})*.`)
+              : `${check}   updated ${BOT_NAME}'s server display name to **${res.profile.nick}**.`)
           : `${cross}   ${res.error}`
       ), { ephemeral: true });
     }

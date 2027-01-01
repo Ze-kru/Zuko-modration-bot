@@ -398,38 +398,69 @@ async function saveAppearance(colorMode) {
 
 function renderBotProfileCard(a) {
   const bp = a.bot_profile || {};
+  const fonts = a.discord_fonts || {};
+  const effects = a.discord_effects || {};
   const catalog = a.style_catalog || {};
-  const styleOpts = Object.entries(catalog).map(([k, m]) =>
-    '<option value="' + h(k) + '"' + ((bp.name_style||'plain')===k?' selected':'') + '>' + h(m.label + ' — ' + m.sample) + '</option>'
+  const curNs = bp.display_name_style || { font: 'headbang', effect: 'gradient' };
+  const fontOpts = Object.entries(fonts).map(([k, m]) =>
+    '<option value="' + h(k) + '"' + (curNs.font===k?' selected':'') + '>' + h(m.label + ' — ' + m.desc) + '</option>'
   ).join('');
-  return '<div class="card"><h3>Server Bot Profile (Per-Server Avatar, Banner, Bio &amp; Name Style)</h3>'
-    + '<p class="sub" style="margin-top:0">Bleed-style per-server customization for <strong>' + h(DATA.guild.name) + '</strong> (animated GIFs supported).</p>'
+  const effOpts = Object.entries(effects).map(([k, m]) =>
+    '<option value="' + h(k) + '"' + (curNs.effect===k?' selected':'') + '>' + h(m.label + ' — ' + m.desc) + '</option>'
+  ).join('');
+  const styleOpts = Object.entries(catalog).map(([k, m]) =>
+    '<option value="' + h(k) + '"' + ((bp.unicode_style||'plain')===k?' selected':'') + '>' + h(m.label + ' — ' + m.sample) + '</option>'
+  ).join('');
+  return '<div class="card"><h3>Server Bot Profile &amp; Nitro Display Name Styles</h3>'
+    + '<p class="sub" style="margin-top:0">Bleed-style per-server customization for <strong>' + h(DATA.guild.name) + '</strong> (animated GIFs + 12 Discord fonts &amp; 7 effects).</p>'
     + '<div class="row2"><div class="field"><label>Server Display Name (Base Text)</label><input id="bp_nick" type="text" maxlength="32" placeholder="' + h(bp.live_nick || 'Zuko') + '" value="' + h(bp.base_name || '') + '"></div>'
-    + '<div class="field"><label>Display Name Font Style</label><select id="bp_style">' + styleOpts + '</select></div></div>'
+    + '<div class="field"><label>Optional Unicode Font</label><select id="bp_style">' + styleOpts + '</select></div></div>'
+    + '<h3>Discord Nitro Display Name Style</h3>'
+    + '<div class="row3"><div class="field"><label>Discord Font (12)</label><select id="bp_dfont" onchange="updateStyleBarPreview()">' + fontOpts + '</select></div>'
+    + '<div class="field"><label>Effect (7)</label><select id="bp_deff" onchange="updateStyleBarPreview()">' + effOpts + '</select></div>'
+    + '<div class="field"><label>Colors (comma hex)</label><input id="bp_dcols" type="text" placeholder="#6B0000, #FF5555" value="' + h(bp.ns_colors_hex || '#6B0000, #FF5555') + '" oninput="updateStyleBarPreview()"></div></div>'
+    + '<div id="bpStyleBar" style="height:14px;border-radius:8px;margin-bottom:14px;border:1px solid var(--border);background:linear-gradient(90deg,#6B0000,#FF5555)"></div>'
     + '<div class="row2"><div class="field"><label>Server Avatar URL (PNG/JPG/WEBP/GIF)</label><input id="bp_avatar" type="url" placeholder="https://... (leave blank to keep current)" value=""></div>'
     + '<div class="field"><label>Server Banner URL (PNG/JPG/WEBP/GIF)</label><input id="bp_banner" type="url" placeholder="https://... (leave blank to keep current)" value=""></div></div>'
     + '<div class="field"><label>Server Bio (About Me, max 190 chars)</label><textarea id="bp_bio" maxlength="190" placeholder="Custom server bio for Zuko...">' + h(bp.bio || '') + '</textarea></div>'
-    + '<div class="row2" style="margin-bottom:10px">'
-    + '<div class="toggle-row"><span>Reset Server Avatar</span><input id="bp_rst_av" type="checkbox"></div>'
-    + '<div class="toggle-row"><span>Reset Server Banner</span><input id="bp_rst_ban" type="checkbox"></div>'
+    + '<div class="row3" style="margin-bottom:10px">'
+    + '<div class="toggle-row"><span>Reset Avatar</span><input id="bp_rst_av" type="checkbox"></div>'
+    + '<div class="toggle-row"><span>Reset Banner</span><input id="bp_rst_ban" type="checkbox"></div>'
+    + '<div class="toggle-row"><span>Reset Name Style</span><input id="bp_rst_ns" type="checkbox"></div>'
     + '</div>'
-    + '<div class="btn-row"><button class="btn primary" onclick="saveBotProfile()">Apply Server Profile</button>'
+    + '<div class="btn-row"><button class="btn primary" onclick="saveBotProfile()">Apply Server Profile &amp; Style</button>'
     + '<button class="btn danger" onclick="resetBotProfile()">Reset All Server Profile</button></div></div>';
+}
+function updateStyleBarPreview() {
+  const bar = document.getElementById('bpStyleBar');
+  const eff = document.getElementById('bp_deff')?.value || 'solid';
+  const raw = document.getElementById('bp_dcols')?.value || '';
+  if (!bar) return;
+  const cols = raw.split(/[\\s,;]+/).map(s => s.trim()).filter(s => /^#[0-9a-f]{6}$/i.test(s));
+  if (!cols.length) return;
+  if ((eff === 'gradient' || eff === 'prism') && cols.length >= 2) {
+    bar.style.background = 'linear-gradient(90deg,' + cols.join(',') + ')';
+  } else {
+    bar.style.background = cols[0];
+  }
 }
 async function saveBotProfile() {
   try {
     const bioEl = document.getElementById('bp_bio');
     const bioVal = bioEl ? bioEl.value.trim() : '';
+    const rstNs = document.getElementById('bp_rst_ns').checked;
     await apiPost('/api/bot/customize', {
       data: {
         name: document.getElementById('bp_nick').value,
-        style: document.getElementById('bp_style').value,
+        unicode_style: document.getElementById('bp_style').value,
         avatar_url: document.getElementById('bp_avatar').value.trim() || undefined,
         banner_url: document.getElementById('bp_banner').value.trim() || undefined,
         bio: bioVal,
         reset_bio: !bioVal && Boolean(DATA.appearance?.bot_profile?.bio),
         reset_avatar: document.getElementById('bp_rst_av').checked,
         reset_banner: document.getElementById('bp_rst_ban').checked,
+        reset_name_style: rstNs,
+        ...(!rstNs ? { name_style: { font: document.getElementById('bp_dfont').value, effect: document.getElementById('bp_deff').value, colors: document.getElementById('bp_dcols').value } } : {}),
       }
     });
     await refreshData();

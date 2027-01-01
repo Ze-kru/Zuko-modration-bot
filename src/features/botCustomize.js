@@ -1,16 +1,51 @@
 'use strict';
 
 const net = require('net');
+const zlib = require('zlib');
+const {
+  Routes, AttachmentBuilder, ModalBuilder, LabelBuilder,
+  StringSelectMenuBuilder, TextInputBuilder, TextInputStyle,
+} = require('discord.js');
 const DB = require('../../db');
 const { BOT_NAME } = require('../constants');
 const { logInfo, logWarn } = require('../logger');
-const { getEmoji, getEmbedColor, getPrefix } = require('../utils');
-const { v2ModPanel } = require('../v2');
+const { getEmoji, getEmbedColor, getPrefix, isOwnerOrAdmin, formatHexColor } = require('../utils');
+const {
+  ActionRowBuilder, ButtonBuilder, ButtonStyle,
+  v2Container, v2Text, v2Separator, v2Media, v2ModPanel, v2Notice, v2Payload, replyV2,
+} = require('../v2');
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB Discord cap
 
-// Mathematical / aesthetic Unicode display name style transformers
-const STYLE_META = Object.freeze({
+// Official Discord Display Name Style Fonts (Discord Nitro / Guild Profile font_id registry)
+const DISCORD_FONTS = Object.freeze({
+  gg_sans:     { id: 11, label: 'gg sans',     desc: 'Standard Discord font' },
+  tempo:       { id: 12, label: 'Tempo',       desc: 'Zilla Slab bold editorial serif' },
+  sakura:      { id: 3,  label: 'Sakura',      desc: 'Cherry Bomb One soft bubbly display' },
+  jellybean:   { id: 4,  label: 'Jellybean',   desc: 'Chicle playful retro display' },
+  modern:      { id: 6,  label: 'Modern',      desc: 'MuseoModerno clean geometric' },
+  medieval:    { id: 7,  label: 'Medieval',    desc: 'Neo Castel gothic calligraphy' },
+  '8bit':      { id: 8,  label: '8bit',        desc: 'Pixelify Sans retro pixel art' },
+  vampyre:     { id: 10, label: 'Vampyre',     desc: 'Sinistre sharp gothic blackletter' },
+  monkey_bars: { id: 13, label: 'Monkey Bars', desc: 'Playpen Sans rounded handwritten' },
+  mainframe:   { id: 14, label: 'Mainframe',   desc: 'Orbitron futuristic sci-fi' },
+  headbang:    { id: 15, label: 'Headbang',    desc: 'New Rocker heavy spiked display' },
+  journal:     { id: 16, label: 'Journal',     desc: 'Kalam natural handwritten' },
+});
+
+// Official Discord Display Name Style Effects (Discord effect_id registry)
+const DISCORD_EFFECTS = Object.freeze({
+  solid:    { id: 1, label: 'Solid',    colorCount: [1, 1], desc: 'Single solid color (1 color)' },
+  gradient: { id: 2, label: 'Gradient', colorCount: [2, 2], desc: 'Smooth two-color blend (2 colors)' },
+  neon:     { id: 3, label: 'Neon',     colorCount: [1, 1], desc: 'Glowing neon aura (1 color)' },
+  toon:     { id: 4, label: 'Toon',     colorCount: [1, 1], desc: 'Bold comic outline (1 color)' },
+  pop:      { id: 5, label: 'Pop',      colorCount: [1, 1], desc: 'Layered 3D pop shadow (1 color)' },
+  gummy:    { id: 8, label: 'Gummy',    colorCount: [1, 1], desc: 'Squishy glossy bounce (1 color)' },
+  prism:    { id: 7, label: 'Prism',    colorCount: [2, 5], desc: 'Multi-color rainbow spectrum (up to 5 colors)' },
+});
+
+// Bonus Unicode text font transformers for plain nickname text
+const UNICODE_STYLE_META = Object.freeze({
   plain:        { label: 'Plain (Default)', sample: 'Zuko' },
   smallcaps:    { label: 'Small Caps',      sample: 'ᴢᴜᴋᴏ' },
   serif_bold:   { label: 'Serif Bold',      sample: '𝐙𝐮𝐤𝐨' },
@@ -27,14 +62,15 @@ const STYLE_META = Object.freeze({
   bubble:       { label: 'Bubble / Circled', sample: 'Ⓩⓤⓚⓞ' },
 });
 
+// In-memory studio draft state per guild+user while browsing the studio
+const STUDIO_DRAFTS = new Map(); // `${guildId}:${userId}` -> { font, effect, colors }
+
 const SMALLCAPS_MAP = {
   a: 'ᴀ', b: 'ʙ', c: 'ᴄ', d: 'ᴅ', e: 'ᴇ', f: 'ғ', g: 'ɢ', h: 'ʜ', i: 'ɪ',
   j: 'ᴊ', k: 'ᴋ', l: 'ʟ', m: 'ᴍ', n: 'ɴ', o: 'ᴏ', p: 'ᴘ', q: 'ǫ', r: 'ʀ',
   s: 's', t: 'ᴛ', u: 'ᴜ', v: 'ᴠ', w: 'ᴡ', x: 'x', y: 'ʏ', z: 'ᴢ',
 };
-
-// Unicode codepoint bases + exceptions for mathematical blocks
-const SCRIPT_EXC = { B: 0x212C, E: 0x2130, F: 0x2131, H: 0x210B, I: 0x2110, L: 0x2112, M: 0x2133, R: 0x211B, e: 0x212F, g: 0x210A, o: 0x2134 };
+const SCRIPT_EXC  = { B: 0x212C, E: 0x2130, F: 0x2131, H: 0x210B, I: 0x2110, L: 0x2112, M: 0x2133, R: 0x211B, e: 0x212F, g: 0x210A, o: 0x2134 };
 const FRAKTUR_EXC = { C: 0x212D, H: 0x210C, I: 0x2111, R: 0x211C, Z: 0x2128 };
 const DOUBLE_EXC  = { C: 0x2102, H: 0x210D, N: 0x2115, P: 0x2119, Q: 0x211A, R: 0x211D, Z: 0x2124 };
 
@@ -49,47 +85,30 @@ function mapLinearBlock(ch, upperBase, lowerBase, digitBase = null, exceptions =
 
 function transformChar(ch, styleKey) {
   switch (styleKey) {
-    case 'smallcaps':
-      return SMALLCAPS_MAP[ch.toLowerCase()] || ch;
-    case 'serif_bold':
-      return mapLinearBlock(ch, 0x1D400, 0x1D41A, 0x1D7CE);
-    case 'serif_italic':
-      if (ch === 'h') return '\u210E';
-      return mapLinearBlock(ch, 0x1D434, 0x1D44E);
-    case 'serif_bi':
-      return mapLinearBlock(ch, 0x1D468, 0x1D482);
-    case 'sans_bold':
-      return mapLinearBlock(ch, 0x1D5D4, 0x1D5EE, 0x1D7EC);
-    case 'sans_italic':
-      return mapLinearBlock(ch, 0x1D608, 0x1D622);
-    case 'script':
-      return mapLinearBlock(ch, 0x1D49C, 0x1D4B6, null, SCRIPT_EXC);
-    case 'script_bold':
-      return mapLinearBlock(ch, 0x1D4D0, 0x1D4EA);
-    case 'fraktur':
-      return mapLinearBlock(ch, 0x1D504, 0x1D51E, null, FRAKTUR_EXC);
-    case 'fraktur_bold':
-      return mapLinearBlock(ch, 0x1D56C, 0x1D586);
-    case 'mono':
-      return mapLinearBlock(ch, 0x1D670, 0x1D68A, 0x1D7F6);
-    case 'double':
-      return mapLinearBlock(ch, 0x1D538, 0x1D552, 0x1D7D8, DOUBLE_EXC);
-    case 'bubble':
-      if (ch === '0') return '\u24EA';
-      return mapLinearBlock(ch, 0x24B6, 0x24D0, 0x2460 - 1);
-    default:
-      return ch;
+    case 'smallcaps':    return SMALLCAPS_MAP[ch.toLowerCase()] || ch;
+    case 'serif_bold':   return mapLinearBlock(ch, 0x1D400, 0x1D41A, 0x1D7CE);
+    case 'serif_italic': return ch === 'h' ? '\u210E' : mapLinearBlock(ch, 0x1D434, 0x1D44E);
+    case 'serif_bi':     return mapLinearBlock(ch, 0x1D468, 0x1D482);
+    case 'sans_bold':    return mapLinearBlock(ch, 0x1D5D4, 0x1D5EE, 0x1D7EC);
+    case 'sans_italic':  return mapLinearBlock(ch, 0x1D608, 0x1D622);
+    case 'script':       return mapLinearBlock(ch, 0x1D49C, 0x1D4B6, null, SCRIPT_EXC);
+    case 'script_bold':  return mapLinearBlock(ch, 0x1D4D0, 0x1D4EA);
+    case 'fraktur':      return mapLinearBlock(ch, 0x1D504, 0x1D51E, null, FRAKTUR_EXC);
+    case 'fraktur_bold': return mapLinearBlock(ch, 0x1D56C, 0x1D586);
+    case 'mono':         return mapLinearBlock(ch, 0x1D670, 0x1D68A, 0x1D7F6);
+    case 'double':       return mapLinearBlock(ch, 0x1D538, 0x1D552, 0x1D7D8, DOUBLE_EXC);
+    case 'bubble':       return ch === '0' ? '\u24EA' : mapLinearBlock(ch, 0x24B6, 0x24D0, 0x2460 - 1);
+    default:             return ch;
   }
 }
 
 /**
- * Transforms text into a stylized Unicode display name and safely clamps to Discord's 32 UTF-16 code unit limit.
+ * Transforms text into a Unicode font variant and safely clamps to Discord's 32 UTF-16 code unit limit.
  */
 function stylizeDisplayName(rawText, styleKey = 'plain', maxCodeUnits = 32) {
-  const key = STYLE_META[styleKey] ? styleKey : 'plain';
+  const key = UNICODE_STYLE_META[styleKey] ? styleKey : 'plain';
   const input = String(rawText || '').trim();
   if (!input) return '';
-
   let out = '';
   for (const cp of input) {
     const mapped = key === 'plain' ? cp : transformChar(cp, key);
@@ -99,6 +118,150 @@ function stylizeDisplayName(rawText, styleKey = 'plain', maxCodeUnits = 32) {
   return out.trim();
 }
 
+function normalizeFontKey(raw) {
+  const s = String(raw || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (DISCORD_FONTS[s]) return s;
+  for (const [k, v] of Object.entries(DISCORD_FONTS)) {
+    if (v.label.toLowerCase().replace(/[\s-]+/g, '_') === s || String(v.id) === s) return k;
+  }
+  return null;
+}
+
+function normalizeEffectKey(raw) {
+  const s = String(raw || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (DISCORD_EFFECTS[s]) return s;
+  for (const [k, v] of Object.entries(DISCORD_EFFECTS)) {
+    if (v.label.toLowerCase() === s || String(v.id) === s) return k;
+  }
+  return null;
+}
+
+function parseStyleColors(rawInput, effectKey = 'solid') {
+  const eff = DISCORD_EFFECTS[effectKey] || DISCORD_EFFECTS.solid;
+  const [minC, maxC] = eff.colorCount;
+  const tokens = Array.isArray(rawInput)
+    ? rawInput.map(x => String(x).trim()).filter(Boolean)
+    : String(rawInput || '').split(/[\s,;]+/).map(x => x.trim()).filter(Boolean);
+
+  if (!tokens.length) {
+    if (effectKey === 'gradient') return { ok: true, colors: [0x6B0000, 0xFF5555] };
+    if (effectKey === 'prism') return { ok: true, colors: [0xD52D00, 0xFF9A56, 0xFFFFFF, 0xD362A4, 0x9B5DE5] };
+    return { ok: true, colors: [0xFFFFFF] };
+  }
+
+  const parsed = [];
+  for (const tok of tokens) {
+    if (/^\d+$/.test(tok) && !tok.startsWith('#') && Number(tok) <= 0xFFFFFF) {
+      parsed.push(Number(tok));
+      continue;
+    }
+    const clean = tok.replace(/^#|^0x/i, '');
+    if (!/^[0-9a-fA-F]{6}$/.test(clean)) {
+      return { ok: false, error: `invalid hex color \`${tok}\` — use 6-digit hex codes like \`#6B0000, #FF5555\`.` };
+    }
+    parsed.push(parseInt(clean, 16));
+  }
+
+  if (effectKey === 'gradient' && parsed.length === 1) {
+    return { ok: false, error: '**Gradient** requires **2** comma-separated colors (e.g. `#6B0000, #FF5555`).' };
+  }
+  if (parsed.length < minC) {
+    return { ok: false, error: `**${eff.label}** needs at least **${minC}** color(s).` };
+  }
+  return { ok: true, colors: parsed.slice(0, maxC) };
+}
+
+// ── Pure Node PNG Gradient / Solid Bar Generator ────────────────
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+    t[i] = c >>> 0;
+  }
+  return t;
+})();
+
+function crc32(buf) {
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+
+function pngChunk(type, data) {
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length, 0);
+  const typeBuf = Buffer.from(type, 'ascii');
+  const crcBuf = Buffer.alloc(4);
+  crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
+  return Buffer.concat([len, typeBuf, data, crcBuf]);
+}
+
+function intToRgb(n) {
+  const c = Number(n) || 0;
+  return [(c >> 16) & 255, (c >> 8) & 255, c & 255];
+}
+
+function renderStyleBarPng(colorInts = [0x6B0000, 0xFF5555], effectKey = 'gradient') {
+  const w = 520;
+  const h = 22;
+  const stops = (colorInts && colorInts.length ? colorInts : [0xFFFFFF]).map(intToRgb);
+  const stride = 1 + w * 4;
+  const raw = Buffer.alloc(stride * h);
+  const rCorner = 9;
+
+  for (let x = 0; x < w; x++) {
+    const t = w > 1 ? x / (w - 1) : 0;
+    let rgb;
+    if (stops.length === 1 || !['gradient', 'prism'].includes(effectKey)) {
+      rgb = stops[0];
+    } else {
+      const scaled = t * (stops.length - 1);
+      const idx = Math.min(stops.length - 2, Math.floor(scaled));
+      const frac = scaled - idx;
+      const a = stops[idx];
+      const b = stops[idx + 1];
+      rgb = [
+        Math.round(a[0] + (b[0] - a[0]) * frac),
+        Math.round(a[1] + (b[1] - a[1]) * frac),
+        Math.round(a[2] + (b[2] - a[2]) * frac),
+      ];
+    }
+
+    for (let y = 0; y < h; y++) {
+      const rowStart = y * stride;
+      if (x === 0) raw[rowStart] = 0;
+      const px = rowStart + 1 + x * 4;
+      // Smooth rounded pill corners
+      const dx = x < rCorner ? rCorner - x : (x >= w - rCorner ? x - (w - rCorner - 1) : 0);
+      const dy = y < rCorner ? rCorner - y : (y >= h - rCorner ? y - (h - rCorner - 1) : 0);
+      const dist = Math.hypot(dx, dy);
+      const alpha = (dx > 0 && dy > 0)
+        ? (dist <= rCorner - 0.5 ? 255 : dist >= rCorner + 0.5 ? 0 : Math.round(255 * (rCorner + 0.5 - dist)))
+        : 255;
+
+      raw[px] = rgb[0];
+      raw[px + 1] = rgb[1];
+      raw[px + 2] = rgb[2];
+      raw[px + 3] = alpha;
+    }
+  }
+
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 6; // RGBA
+  const compressed = zlib.deflateSync(raw, { level: 6 });
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    pngChunk('IHDR', ihdr),
+    pngChunk('IDAT', compressed),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+// ── SSRF-Safe Image Fetching ────────────────────────────────────
 function isBlockedPrivateHost(hostname) {
   const h = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
   if (!h || h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal')) return true;
@@ -120,15 +283,9 @@ function detectImageMime(buf, headerMime = '') {
     const head = buf.subarray(0, 6).toString('ascii');
     if (head === 'GIF87a' || head === 'GIF89a') return 'image/gif';
   }
-  if (buf.length >= 4 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47) {
-    return 'image/png';
-  }
-  if (buf.length >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') {
-    return 'image/webp';
-  }
-  if (buf.length >= 3 && buf[0] === 0xFF && buf[1] === 0xD8 && buf[2] === 0xFF) {
-    return 'image/jpeg';
-  }
+  if (buf.length >= 4 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47) return 'image/png';
+  if (buf.length >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') return 'image/webp';
+  if (buf.length >= 3 && buf[0] === 0xFF && buf[1] === 0xD8 && buf[2] === 0xFF) return 'image/jpeg';
   const cleanHeader = String(headerMime || '').split(';')[0].trim().toLowerCase();
   if (['image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp'].includes(cleanHeader)) {
     return cleanHeader === 'image/jpg' ? 'image/jpeg' : cleanHeader;
@@ -139,12 +296,9 @@ function detectImageMime(buf, headerMime = '') {
 async function fetchImageDataUri(rawUrl) {
   const s = String(rawUrl || '').trim();
   if (s.startsWith('data:image/')) {
-    if (s.length > MAX_IMAGE_BYTES * 1.4) {
-      return { ok: false, error: 'image data URI exceeds the 10 MB limit.' };
-    }
+    if (s.length > MAX_IMAGE_BYTES * 1.4) return { ok: false, error: 'image data URI exceeds the 10 MB limit.' };
     return { ok: true, dataUri: s };
   }
-
   let parsed;
   try {
     parsed = new URL(s);
@@ -154,26 +308,19 @@ async function fetchImageDataUri(rawUrl) {
   if (!['http:', 'https:'].includes(parsed.protocol) || isBlockedPrivateHost(parsed.hostname)) {
     return { ok: false, error: 'image URL must be a public `http://` or `https://` address.' };
   }
-
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), 10_000);
   try {
     const res = await fetch(parsed.toString(), { signal: ac.signal });
-    if (!res.ok) {
-      return { ok: false, error: `failed downloading image (HTTP ${res.status}).` };
-    }
+    if (!res.ok) return { ok: false, error: `failed downloading image (HTTP ${res.status}).` };
     const lenHdr = Number(res.headers.get('content-length') || 0);
-    if (lenHdr > MAX_IMAGE_BYTES) {
-      return { ok: false, error: 'image is larger than Discord\'s 10 MB limit.' };
-    }
+    if (lenHdr > MAX_IMAGE_BYTES) return { ok: false, error: 'image is larger than Discord\'s 10 MB limit.' };
     const buf = Buffer.from(await res.arrayBuffer());
     if (!buf.length || buf.length > MAX_IMAGE_BYTES) {
       return { ok: false, error: !buf.length ? 'downloaded file was empty.' : 'image is larger than Discord\'s 10 MB limit.' };
     }
     const mime = detectImageMime(buf, res.headers.get('content-type'));
-    if (!mime) {
-      return { ok: false, error: 'file is not a supported image (use PNG, JPG, WEBP, or GIF).' };
-    }
+    if (!mime) return { ok: false, error: 'file is not a supported image (use PNG, JPG, WEBP, or GIF).' };
     return { ok: true, dataUri: `data:${mime};base64,${buf.toString('base64')}`, mime };
   } catch (err) {
     return { ok: false, error: `could not fetch image: ${err.message}` };
@@ -182,15 +329,22 @@ async function fetchImageDataUri(rawUrl) {
   }
 }
 
+// ── Stored Metadata & Discord API Application ───────────────────
 function getStoredBotProfile(cfg = {}) {
   const raw = cfg?.bot_profile && typeof cfg.bot_profile === 'object' ? cfg.bot_profile : {};
+  const ns = raw.display_name_style && typeof raw.display_name_style === 'object' ? raw.display_name_style : null;
   return {
     base_name: String(raw.base_name || '').trim(),
-    name_style: STYLE_META[raw.name_style] ? raw.name_style : 'plain',
+    unicode_style: UNICODE_STYLE_META[raw.unicode_style] ? raw.unicode_style : 'plain',
     nick: String(raw.nick || '').trim(),
     bio: String(raw.bio || '').trim(),
     avatar_url: String(raw.avatar_url || '').trim(),
     banner_url: String(raw.banner_url || '').trim(),
+    display_name_style: ns ? {
+      font: normalizeFontKey(ns.font) || 'gg_sans',
+      effect: normalizeEffectKey(ns.effect) || 'solid',
+      colors: Array.isArray(ns.colors) ? ns.colors.map(Number).filter(Number.isFinite) : [0xFFFFFF],
+    } : null,
   };
 }
 
@@ -206,8 +360,8 @@ function formatDiscordCustomizeError(err) {
 }
 
 /**
- * Updates Zuko's per-server profile (avatar, banner, bio, nickname + optional font style)
- * via Discord's Modify Current Member endpoint (`guild.members.editMe`).
+ * Updates Zuko's per-server profile (avatar, banner, bio, nickname & Discord Nitro display_name_styles)
+ * via `PATCH /guilds/{guild.id}/members/@me`.
  */
 async function applyGuildBotProfile(guild, actorUser, opts = {}) {
   const cfg = DB.getConfig(guild.id) || {};
@@ -247,14 +401,14 @@ async function applyGuildBotProfile(guild, actorUser, opts = {}) {
     nextMeta.bio = cleanBio;
   }
 
-  // Server Display Name + Style
+  // Server Display Name + optional Unicode font
   if (opts.resetName) {
     patch.nick = null;
     nextMeta.base_name = '';
-    nextMeta.name_style = 'plain';
+    nextMeta.unicode_style = 'plain';
     nextMeta.nick = '';
-  } else if (opts.name !== undefined || opts.style !== undefined) {
-    const styleKey = opts.style && STYLE_META[opts.style] ? opts.style : prev.name_style;
+  } else if (opts.name !== undefined || opts.unicodeStyle !== undefined || opts.style !== undefined) {
+    const uKey = opts.unicodeStyle || (UNICODE_STYLE_META[opts.style] ? opts.style : prev.unicode_style);
     const rawBase = opts.name !== undefined
       ? String(opts.name).trim()
       : (prev.base_name || guild.members.me?.nickname || guild.client?.user?.username || BOT_NAME);
@@ -263,13 +417,30 @@ async function applyGuildBotProfile(guild, actorUser, opts = {}) {
       nextMeta.base_name = '';
       nextMeta.nick = '';
     } else {
-      const styled = stylizeDisplayName(rawBase, styleKey, 32);
+      const styled = stylizeDisplayName(rawBase, uKey, 32);
       if (!styled) return { ok: false, error: 'display name cannot be empty.' };
       patch.nick = styled;
       nextMeta.base_name = rawBase.slice(0, 32);
-      nextMeta.name_style = styleKey;
+      nextMeta.unicode_style = UNICODE_STYLE_META[uKey] ? uKey : 'plain';
       nextMeta.nick = styled;
     }
+  }
+
+  // Native Discord Display Name Styles (font_id, effect_id, colors)
+  if (opts.resetNameStyle) {
+    patch.display_name_styles = null;
+    nextMeta.display_name_style = null;
+  } else if (opts.nameStyle && typeof opts.nameStyle === 'object') {
+    const fontKey = normalizeFontKey(opts.nameStyle.font) || 'gg_sans';
+    const effectKey = normalizeEffectKey(opts.nameStyle.effect) || 'solid';
+    const colorCheck = parseStyleColors(opts.nameStyle.colors, effectKey);
+    if (!colorCheck.ok) return colorCheck;
+    patch.display_name_styles = {
+      font_id: DISCORD_FONTS[fontKey].id,
+      effect_id: DISCORD_EFFECTS[effectKey].id,
+      colors: colorCheck.colors,
+    };
+    nextMeta.display_name_style = { font: fontKey, effect: effectKey, colors: colorCheck.colors };
   }
 
   if (!Object.keys(patch).length) {
@@ -277,13 +448,16 @@ async function applyGuildBotProfile(guild, actorUser, opts = {}) {
   }
 
   try {
-    if (typeof guild.members?.editMe === 'function') {
+    if (guild.client?.rest) {
+      await guild.client.rest.patch(Routes.guildMember(guild.id, '@me'), {
+        body: patch,
+        reason: `Customized by ${actorUser?.tag || actorUser?.id || 'admin'}`,
+      });
+    } else if (typeof guild.members?.editMe === 'function') {
       await guild.members.editMe({ ...patch, reason: `Customized by ${actorUser?.tag || actorUser?.id || 'admin'}` });
-    } else if (guild.client?.rest) {
-      await guild.client.rest.patch(`/guilds/${guild.id}/members/@me`, { body: patch });
     }
   } catch (err) {
-    logWarn('CUSTOMIZE', `[${guild.name}] editMe failed: ${err.message}`);
+    logWarn('CUSTOMIZE', `[${guild.name}] guild profile update failed: ${err.message}`);
     return { ok: false, error: formatDiscordCustomizeError(err) };
   }
 
@@ -300,6 +474,7 @@ async function resetGuildBotProfile(guild, actorUser) {
     resetBanner: true,
     resetBio: true,
     resetName: true,
+    resetNameStyle: true,
   });
 }
 
@@ -328,12 +503,30 @@ async function applyGlobalBotProfile(client, actorUser, opts = {}) {
     patch.username = uname;
   }
 
+  if (opts.resetNameStyle) {
+    patch.display_name_styles = null;
+  } else if (opts.nameStyle && typeof opts.nameStyle === 'object') {
+    const fontKey = normalizeFontKey(opts.nameStyle.font) || 'gg_sans';
+    const effectKey = normalizeEffectKey(opts.nameStyle.effect) || 'solid';
+    const colorCheck = parseStyleColors(opts.nameStyle.colors, effectKey);
+    if (!colorCheck.ok) return colorCheck;
+    patch.display_name_styles = {
+      font_id: DISCORD_FONTS[fontKey].id,
+      effect_id: DISCORD_EFFECTS[effectKey].id,
+      colors: colorCheck.colors,
+    };
+  }
+
   if (!Object.keys(patch).length) {
     return { ok: false, error: 'no global profile changes provided.' };
   }
 
   try {
-    await client.user.edit(patch);
+    if (patch.display_name_styles !== undefined && client.rest) {
+      await client.rest.patch(Routes.user('@me'), { body: patch });
+    } else {
+      await client.user.edit(patch);
+    }
   } catch (err) {
     logWarn('CUSTOMIZE', `Global bot profile edit failed: ${err.message}`);
     return { ok: false, error: formatDiscordCustomizeError(err) };
@@ -343,7 +536,237 @@ async function applyGlobalBotProfile(client, actorUser, opts = {}) {
   return { ok: true, updatedFields: Object.keys(patch) };
 }
 
-function buildCustomizeViewPanel(guild, cfg) {
+// ── Bleed-Style Interactive Components V2 Studio & Modal ────────
+function getStudioDraft(guildId, userId, cfg = null) {
+  const k = `${guildId}:${userId}`;
+  if (!STUDIO_DRAFTS.has(k)) {
+    const stored = getStoredBotProfile(cfg || DB.getConfig(guildId) || {});
+    const ns = stored.display_name_style || { font: 'headbang', effect: 'gradient', colors: [0x6B0000, 0xFF5555] };
+    STUDIO_DRAFTS.set(k, {
+      font: ns.font || 'gg_sans',
+      effect: ns.effect || 'solid',
+      colors: Array.isArray(ns.colors) && ns.colors.length ? [...ns.colors] : [0xFFFFFF],
+    });
+  }
+  return STUDIO_DRAFTS.get(k);
+}
+
+function buildNameStyleStudioMessage(guild, userId, cfg) {
+  const draft = getStudioDraft(guild.id, userId, cfg);
+  const fontMeta = DISCORD_FONTS[draft.font] || DISCORD_FONTS.gg_sans;
+  const effMeta = DISCORD_EFFECTS[draft.effect] || DISCORD_EFFECTS.solid;
+  const colorsHex = (draft.colors || [0xFFFFFF]).map(formatHexColor);
+  const sp = getEmoji(cfg, 'sparkle');
+
+  const fontSelect = new StringSelectMenuBuilder()
+    .setCustomId(`zcust:font:${userId}`)
+    .setPlaceholder('Select Discord font...')
+    .addOptions(Object.entries(DISCORD_FONTS).map(([key, m]) => ({
+      label: m.label,
+      value: key,
+      description: m.desc,
+      default: key === draft.font,
+    })));
+
+  const effSelect = new StringSelectMenuBuilder()
+    .setCustomId(`zcust:effect:${userId}`)
+    .setPlaceholder('Select name effect...')
+    .addOptions(Object.entries(DISCORD_EFFECTS).map(([key, m]) => ({
+      label: m.label,
+      value: key,
+      description: m.desc,
+      default: key === draft.effect,
+    })));
+
+  const btnRow = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(`zcust:modal:${userId}`).setLabel('Customize Colors & Apply').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId(`zcust:apply:${userId}`).setLabel('Quick Apply').setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(`zcust:reset:${userId}`).setLabel('Reset Style').setStyle(ButtonStyle.Danger),
+  );
+
+  const barBuf = renderStyleBarPng(draft.colors, draft.effect);
+  const barAtt = new AttachmentBuilder(barBuf, { name: 'style-bar.png' });
+
+  const inner = [
+    v2Text(`${sp}   **customize name style  ·  ${guild.name.toLowerCase()}**`),
+    v2Text(
+      `▸ **font**  ·  \`${fontMeta.label}\` *(id ${fontMeta.id})*\n` +
+      `▸ **effect**  ·  \`${effMeta.label}\` *(id ${effMeta.id})*\n` +
+      `▸ **colors**  ·  ${colorsHex.map(c => `\`${c}\``).join(' ')}`
+    ),
+    v2Media('attachment://style-bar.png'),
+    new ActionRowBuilder().addComponents(fontSelect).toJSON(),
+    new ActionRowBuilder().addComponents(effSelect).toJSON(),
+    btnRow.toJSON(),
+  ];
+
+  const payload = v2Payload([v2Container(inner, getEmbedColor(cfg))], {
+    guildId: guild.id,
+    allowedMentions: { parse: [] },
+  });
+  payload.files = [barAtt];
+  return payload;
+}
+
+function buildNameStyleModal(draft) {
+  const modal = new ModalBuilder()
+    .setCustomId('zcust:modal:submit')
+    .setTitle('Customize Name Style');
+
+  const fontMenu = new StringSelectMenuBuilder()
+    .setCustomId('font')
+    .setRequired(true)
+    .addOptions(Object.entries(DISCORD_FONTS).map(([key, m]) => ({
+      label: m.label,
+      value: key,
+      default: key === draft.font,
+    })));
+
+  const effMenu = new StringSelectMenuBuilder()
+    .setCustomId('effect')
+    .setRequired(true)
+    .addOptions(Object.entries(DISCORD_EFFECTS).map(([key, m]) => ({
+      label: m.label,
+      value: key,
+      default: key === draft.effect,
+    })));
+
+  const hexStr = (draft.colors || [0x6B0000, 0xFF5555]).map(formatHexColor).join(', ');
+  const colorsInput = new TextInputBuilder()
+    .setCustomId('colors')
+    .setStyle(TextInputStyle.Short)
+    .setRequired(true)
+    .setPlaceholder('#6B0000, #FF5555')
+    .setValue(hexStr)
+    .setMaxLength(64);
+
+  modal.addLabelComponents(
+    new LabelBuilder().setLabel('Font').setStringSelectMenuComponent(fontMenu),
+    new LabelBuilder().setLabel('Effect').setStringSelectMenuComponent(effMenu),
+    new LabelBuilder()
+      .setLabel('Colors')
+      .setDescription('Separate colors with commas. Use 2 for Gradient, 5 for Prism, or 1 for other effects.')
+      .setTextInputComponent(colorsInput)
+  );
+  return modal;
+}
+
+async function handleCustomizeInteraction(interaction) {
+  const cid = interaction.customId || '';
+  if (!cid.startsWith('zcust:')) return false;
+
+  if (!interaction.guild) return true;
+  const gid = interaction.guild.id;
+  const cfg = DB.getConfig(gid);
+  const check = getEmoji(cfg, 'check');
+  const cross = getEmoji(cfg, 'cross');
+
+  if (!isOwnerOrAdmin(interaction.member, cfg)) {
+    await replyV2(interaction, v2Notice(`${cross}   only admins or the server owner can customize ${BOT_NAME}.`), { ephemeral: true });
+    return true;
+  }
+
+  const parts = cid.split(':');
+  const action = parts[1];
+  const ownerUid = parts[2];
+
+  if (interaction.isModalSubmit() && cid === 'zcust:modal:submit') {
+    const fontKey = interaction.fields.getStringSelectValues('font')?.[0] || 'gg_sans';
+    const effectKey = interaction.fields.getStringSelectValues('effect')?.[0] || 'solid';
+    const colorsRaw = interaction.fields.getTextInputValue('colors');
+
+    const colorCheck = parseStyleColors(colorsRaw, effectKey);
+    if (!colorCheck.ok) {
+      await replyV2(interaction, v2Notice(`${cross}   ${colorCheck.error}`), { ephemeral: true });
+      return true;
+    }
+
+    const draft = getStudioDraft(gid, interaction.user.id, cfg);
+    draft.font = fontKey;
+    draft.effect = effectKey;
+    draft.colors = colorCheck.colors;
+
+    await interaction.deferReply({ ephemeral: true });
+    const res = await applyGuildBotProfile(interaction.guild, interaction.user, {
+      nameStyle: { font: fontKey, effect: effectKey, colors: colorCheck.colors },
+    });
+    if (!res.ok) {
+      await replyV2(interaction, v2Notice(`${cross}   ${res.error}`), { ephemeral: true });
+      return true;
+    }
+    const fontLabel = DISCORD_FONTS[fontKey]?.label || fontKey;
+    const effLabel = DISCORD_EFFECTS[effectKey]?.label || effectKey;
+    await replyV2(interaction, v2Notice(
+      `${check}   applied **${fontLabel} · ${effLabel}** (${colorCheck.colors.map(c => `\`${formatHexColor(c)}\``).join(', ')}) to ${BOT_NAME} in **${interaction.guild.name}**.`
+    ), { ephemeral: true });
+    return true;
+  }
+
+  if (ownerUid && ownerUid !== 'submit' && ownerUid !== interaction.user.id) {
+    await replyV2(interaction, v2Notice(`${cross}   run \`/customize namestyle\` yourself to edit.`), { ephemeral: true });
+    return true;
+  }
+
+  const draft = getStudioDraft(gid, interaction.user.id, cfg);
+
+  if (interaction.isStringSelectMenu()) {
+    const chosen = interaction.values?.[0];
+    if (action === 'font' && DISCORD_FONTS[chosen]) {
+      draft.font = chosen;
+    } else if (action === 'effect' && DISCORD_EFFECTS[chosen]) {
+      draft.effect = chosen;
+      // Adapt color count cleanly for preview when switching effect
+      if (chosen === 'gradient' && draft.colors.length < 2) {
+        draft.colors = [draft.colors[0] || 0x6B0000, 0xFF5555];
+      } else if (chosen === 'prism' && draft.colors.length < 3) {
+        draft.colors = [0xD52D00, 0xFF9A56, 0xFFFFFF, 0xD362A4, 0x9B5DE5];
+      } else if (!['gradient', 'prism'].includes(chosen) && draft.colors.length > 1) {
+        draft.colors = [draft.colors[0]];
+      }
+    }
+    await interaction.update(buildNameStyleStudioMessage(interaction.guild, interaction.user.id, cfg)).catch(() => {});
+    return true;
+  }
+
+  if (interaction.isButton()) {
+    if (action === 'openstudio') {
+      await interaction.reply({
+        ...buildNameStyleStudioMessage(interaction.guild, interaction.user.id, cfg),
+        ephemeral: true,
+      }).catch(() => {});
+      return true;
+    }
+    if (action === 'modal') {
+      await interaction.showModal(buildNameStyleModal(draft));
+      return true;
+    }
+    if (action === 'apply') {
+      await interaction.deferReply({ ephemeral: true });
+      const res = await applyGuildBotProfile(interaction.guild, interaction.user, {
+        nameStyle: { font: draft.font, effect: draft.effect, colors: draft.colors },
+      });
+      await replyV2(interaction, v2Notice(
+        res.ok
+          ? `${check}   applied **${DISCORD_FONTS[draft.font]?.label} · ${DISCORD_EFFECTS[draft.effect]?.label}** to ${BOT_NAME}.`
+          : `${cross}   ${res.error}`
+      ), { ephemeral: true });
+      return true;
+    }
+    if (action === 'reset') {
+      await interaction.deferReply({ ephemeral: true });
+      const res = await applyGuildBotProfile(interaction.guild, interaction.user, { resetNameStyle: true });
+      STUDIO_DRAFTS.delete(`${gid}:${interaction.user.id}`);
+      await replyV2(interaction, v2Notice(
+        res.ok ? `${check}   reset ${BOT_NAME}'s display name style in **${interaction.guild.name}**.` : `${cross}   ${res.error}`
+      ), { ephemeral: true });
+      return true;
+    }
+  }
+
+  return true;
+}
+
+function buildCustomizeViewPanel(guild, cfg, userId = null) {
   const sp = getEmoji(cfg, 'sparkle');
   const pin = getEmoji(cfg, 'pin');
   const me = guild.members?.me;
@@ -353,50 +776,77 @@ function buildCustomizeViewPanel(guild, cfg) {
   const displayName = me?.displayName || stored.nick || guild.client?.user?.username || BOT_NAME;
   const guildAv = me?.avatarURL?.({ size: 512, forceStatic: false }) || null;
   const guildBan = me?.bannerURL?.({ size: 1024, forceStatic: false }) || null;
-  const styleLabel = STYLE_META[stored.name_style]?.label || 'Plain (Default)';
+  const ns = stored.display_name_style;
+  const nsSummary = ns
+    ? `\`${DISCORD_FONTS[ns.font]?.label || ns.font}\` · \`${DISCORD_EFFECTS[ns.effect]?.label || ns.effect}\` (${(ns.colors || []).map(c => `\`${formatHexColor(c)}\``).join(' ')})`
+    : '*default (none)*';
 
   const lines = [
     `${sp}   **display name**  ·  \`${displayName}\``,
-    `${sp}   **name style**  ·  \`${styleLabel}\``,
+    `${sp}   **nitro name style**  ·  ${nsSummary}`,
     `${sp}   **server bio**  ·  ${stored.bio ? `> *${stored.bio}*` : '*default*'}`,
     `${pin}   **server avatar**  ·  ${guildAv ? `[custom image](${guildAv})` : '*using global avatar*'}`,
     `${pin}   **server banner**  ·  ${guildBan ? `[custom banner](${guildBan})` : '*using global banner*'}`,
   ];
 
+  const studioBtn = new ButtonBuilder()
+    .setCustomId(`zcust:openstudio:${userId || ''}`)
+    .setLabel('Customize Name Style')
+    .setStyle(ButtonStyle.Primary);
+
   return v2ModPanel({
-    title: `${getEmoji(cfg, 'sparkle')}   **bot server profile  ·  ${guild.name}**`,
-    subtitle: 'per-server avatar, banner, bio & stylized display name',
+    title: `${sp}   **bot server profile  ·  ${guild.name}**`,
+    subtitle: 'per-server avatar, banner, bio & nitro display name styles',
     body: lines.join('\n'),
     thumbnailUrl: guildAv || me?.displayAvatarURL?.({ size: 256 }) || null,
     imageUrl: guildBan || null,
+    innerRows: [new ActionRowBuilder().addComponents(studioBtn)],
     footer: `customize via /customize or ${px}customize <avatar|banner|bio|name|namestyle|reset>`,
     accentColor: getEmbedColor(cfg),
   });
 }
 
-function buildStyleCatalogPanel(cfg, sampleWord = 'Zuko') {
+function buildStyleCatalogPanel(cfg) {
   const sp = getEmoji(cfg, 'sparkle');
-  const lines = Object.entries(STYLE_META).map(([key, meta]) => {
-    const preview = stylizeDisplayName(sampleWord, key, 32);
-    return `${sp}   \`${key.padEnd(13, ' ')}\`  ·  **${preview}**  *(${meta.label})*`;
-  }).join('\n');
+  const px = getPrefix(cfg);
+  const fontLines = Object.entries(DISCORD_FONTS)
+    .map(([k, m]) => `\`${k}\` (${m.label})`)
+    .join('  ·  ');
+  const effLines = Object.entries(DISCORD_EFFECTS)
+    .map(([k, m]) => `\`${k}\` (${m.label})`)
+    .join('  ·  ');
 
   return v2ModPanel({
-    title: `${getEmoji(cfg, 'sparkle')}   **display name font styles**`,
-    body: lines,
-    footer: `usage: /customize namestyle style:<name> or ${getPrefix(cfg)}customize namestyle <style> [text]`,
+    title: `${sp}   **discord nitro display name styles**`,
+    body:
+      `**12 fonts**\n${fontLines}\n\n` +
+      `**7 effects**\n${effLines}\n\n` +
+      `**usage**\n` +
+      `▸ \`/customize namestyle\` *(opens interactive studio + modal)*\n` +
+      `▸ \`${px}customize namestyle <font> <effect> <#hex1,#hex2>\``,
+    footer: 'gradient uses 2 colors · prism uses up to 5 · others use 1',
     accentColor: getEmbedColor(cfg),
   });
 }
 
 module.exports = {
-  STYLE_META,
+  DISCORD_FONTS,
+  DISCORD_EFFECTS,
+  STYLE_META: UNICODE_STYLE_META,
+  UNICODE_STYLE_META,
   stylizeDisplayName,
+  normalizeFontKey,
+  normalizeEffectKey,
+  parseStyleColors,
+  renderStyleBarPng,
   fetchImageDataUri,
   getStoredBotProfile,
   applyGuildBotProfile,
   resetGuildBotProfile,
   applyGlobalBotProfile,
+  buildNameStyleStudioMessage,
+  buildNameStyleModal,
+  handleCustomizeInteraction,
   buildCustomizeViewPanel,
   buildStyleCatalogPanel,
 };
