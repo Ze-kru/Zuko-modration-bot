@@ -21,6 +21,7 @@ function emptyState() {
     jailed_members: {},
     tickets:        {},
     web_secret:     null,
+    portal_emoji_pack_ver: 0,
     bot_presence:   { status: 'dnd', activity_type: 'none', activity_text: '' },
     _nextId: { mod_appeals: 1 },
   };
@@ -603,6 +604,16 @@ function loadTranscriptFile(guildId, ticketId) {
   }
 }
 
+function getPortalEmojiPackVer() {
+  return Number(state.portal_emoji_pack_ver) || 0;
+}
+
+function setPortalEmojiPackVer(ver) {
+  state.portal_emoji_pack_ver = Number(ver) || 0;
+  save();
+  return state.portal_emoji_pack_ver;
+}
+
 module.exports = {
   getConfig,
   setConfigField,
@@ -650,6 +661,8 @@ module.exports = {
   deleteJailedMember,
   getWebSecret,
   regenerateWebSecret,
+  getPortalEmojiPackVer,
+  setPortalEmojiPackVer,
   getBotWebUrl,
   setBotWebUrl,
   nextTicketNum,

@@ -2,7 +2,7 @@
 
 const { PermissionFlagsBits: P } = require('discord.js');
 const DB = require('../../db');
-const { logInfo, logWarn } = require('../logger');
+const { logInfo, logWarn, logError } = require('../logger');
 const { fmtDuration, parseDuration, getEmoji, getEmbedColor, isOwner, isOwnerOrAdmin } = require('../utils');
 const { v2ModPanel, v2Notice, replyV2, sendV2 } = require('../v2');
 const { logActionCase } = require('./logging');
@@ -442,7 +442,7 @@ function buildFilterStatusPanel(guild, cfg = null) {
 
   return v2ModPanel({
     title: `${shield}   **auto-filter & scam protection**`,
-    subtitle: 'bleed-style filters · runs on send & edit',
+    subtitle: 'runs on message send & edit',
     sections: [modulesText, configText, exemptText],
     footer: 'use /filter toggle, /filter config, /filter exempt, or -filter',
     accentColor: getEmbedColor(cfg),
@@ -473,7 +473,7 @@ async function handleFilterSlash(interaction) {
 
   if (sub === 'status' || sub === 'menu') {
     const { buildFilterMenu } = require('./bleedSubMenus');
-    return interaction.reply({ ...buildFilterMenu(guild, interaction.user.id, cfg), allowedMentions: { parse: [] } }).catch(() => {});
+    return interaction.reply({ ...buildFilterMenu(guild, interaction.user.id, cfg), allowedMentions: { parse: [] } }).catch(err => logError('MENU', '/filter menu reply failed', err));
   }
 
   if (sub === 'add') {
@@ -549,7 +549,7 @@ async function handleFilterSlash(interaction) {
 
     if (!action && !muteDurRaw && strikes === null && !strikeAction && spamCount === null && spamWindowSec === null && capsPercent === null && mentionsLimit === null && emojisLimit === null) {
       const { buildFilterMenu } = require('./bleedSubMenus');
-      return interaction.reply({ ...buildFilterMenu(guild, interaction.user.id, cfg), allowedMentions: { parse: [] } }).catch(() => {});
+      return interaction.reply({ ...buildFilterMenu(guild, interaction.user.id, cfg), allowedMentions: { parse: [] } }).catch(err => logError('MENU', '/filter menu reply failed', err));
     }
 
     if (action) cfg = DB.setConfigField(guild.id, 'filter_action', action);

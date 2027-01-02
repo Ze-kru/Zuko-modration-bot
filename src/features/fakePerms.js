@@ -307,7 +307,7 @@ function buildFakePermCatalog(cfg) {
   );
   return v2ModPanel({
     title: `${key}   **available fake permissions**`,
-    subtitle: 'bleed-style zuko-only permissions',
+    subtitle: 'bot-only permission grants',
     body: lines.join('\n'),
     footer: 'example: /fakeperm add role:@Mod permissions:ban_members, kick_members, jail',
     accentColor: resolveColor(cfg),

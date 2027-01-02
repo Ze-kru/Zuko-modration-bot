@@ -70,24 +70,32 @@ const IGNORE_CHOICES = Object.entries(IGNORE_CATEGORIES).map(([value, meta]) => 
   value,
 }));
 
-async function syncApplicationEmojis(client) {
+const PORTAL_EMOJI_PACK_VER = 2;
+
+async function syncApplicationEmojis(client, { forceRefresh = false } = {}) {
   const appId = client?.application?.id || client?.user?.id;
   if (!appId || !client?.rest) return { bound: 0, total: 0 };
   const fs = require('fs');
   const path = require('path');
   try {
     const res = await client.rest.get(`/applications/${appId}/emojis`);
-    const items = Array.isArray(res?.items) ? [...res.items] : (Array.isArray(res) ? [...res] : []);
-    const existing = new Set(items.map(e => String(e?.name || '').toLowerCase()));
+    let items = Array.isArray(res?.items) ? [...res.items] : (Array.isArray(res) ? [...res] : []);
+    const byName = new Map(items.map(e => [String(e?.name || '').toLowerCase(), e]));
+    const needsUpgrade = forceRefresh || DB.getPortalEmojiPackVer() < PORTAL_EMOJI_PACK_VER;
 
-    // Auto-upload bundled Bleed UI PNG icons if missing from Developer Portal
     const emojiDir = path.join(__dirname, '..', 'assets', 'emojis');
     if (fs.existsSync(emojiDir)) {
       const files = fs.readdirSync(emojiDir).filter(f => /\.(png|gif)$/i.test(f));
       for (const file of files) {
         const ename = file.replace(/\.(png|gif)$/i, '').toLowerCase();
-        if (existing.has(ename)) continue;
+        const prev = byName.get(ename);
+        if (prev && !needsUpgrade) continue;
         try {
+          if (prev?.id && needsUpgrade) {
+            await client.rest.delete(`/applications/${appId}/emojis/${prev.id}`).catch(() => {});
+            items = items.filter(x => x?.id !== prev.id);
+            byName.delete(ename);
+          }
           const buf = fs.readFileSync(path.join(emojiDir, file));
           const ext = file.toLowerCase().endsWith('.gif') ? 'gif' : 'png';
           const created = await client.rest.post(`/applications/${appId}/emojis`, {
@@ -95,10 +103,13 @@ async function syncApplicationEmojis(client) {
           });
           if (created?.id) {
             items.push(created);
-            existing.add(ename);
+            byName.set(ename, created);
           }
-        } catch (_) {}
+        } catch (err) {
+          logError('EMOJIS', `Failed uploading portal emoji ${ename}`, err);
+        }
       }
+      if (needsUpgrade) DB.setPortalEmojiPackVer(PORTAL_EMOJI_PACK_VER);
     }
 
     return applyPortalEmojis(items);
@@ -155,10 +166,10 @@ function buildSlashCommands(cfg = null) {
   const levelEnabled = cfg?.level_enabled !== false;
   const setup = new SlashCommandBuilder()
     .setName('conf')
-    .setDescription(`Configure ${BOT_NAME} server settings`)
+    .setDescription('Configure server settings')
     .addSubcommand(s => s
       .setName('menu')
-      .setDescription('Open interactive Bleed-style Server Settings menu')
+      .setDescription('Open server settings menu')
     )
     .addSubcommand(s => s
       .setName('view')
@@ -239,9 +250,9 @@ function buildSlashCommands(cfg = null) {
       )
       .addSubcommand(s => s
         .setName('set-json')
-        .setDescription('Upload a custom welcome embed or Components V2 JSON (file, code, or modal)')
-        .addAttachmentOption(o => o.setName('file').setDescription('Upload a .json/.txt file (Discohook / V2 JSON)'))
-        .addStringOption(o => o.setName('code').setDescription('Or paste inline JSON directly (omit to open modal)'))
+        .setDescription('Import a custom welcome JSON message or script')
+        .addAttachmentOption(o => o.setName('file').setDescription('Upload a .json or .txt file'))
+        .addStringOption(o => o.setName('code').setDescription('Or paste inline JSON directly'))
         .addAttachmentOption(o => o.setName('image').setDescription('Optional image/gif used as attachment://filename in your JSON'))
       )
       .addSubcommand(s => s
@@ -275,13 +286,13 @@ function buildSlashCommands(cfg = null) {
       )
       .addSubcommand(s => s
         .setName('menu')
-        .setDescription('Open interactive Bleed-style Welcome & Join Roles menu')
+        .setDescription('Configure welcome messages and join roles')
       )
     )
     .addSubcommandGroup(g => g
       .setName('joinrole')
-      .setDescription('Auto-assign role(s) when members join the server')
-      .addSubcommand(s => s.setName('menu').setDescription('Open interactive paginated Join Roles menu'))
+      .setDescription('Assign roles automatically when members join')
+      .addSubcommand(s => s.setName('menu').setDescription('Manage auto join roles'))
       .addSubcommand(s => s
         .setName('add')
         .setDescription('Add a role to automatically give new members on join')
@@ -344,19 +355,19 @@ function buildSlashCommands(cfg = null) {
       )
       .addSubcommand(s => s
         .setName('status')
-        .setDescription('Open interactive Antinuke menu & view whitelist')
+        .setDescription('View antinuke status and whitelist')
       )
       .addSubcommand(s => s
         .setName('menu')
-        .setDescription('Open interactive Bleed-style Antinuke menu')
+        .setDescription('Configure antinuke modules, limits, and whitelist')
       )
     )
     .addSubcommandGroup(g => g
       .setName('antiraid')
-      .setDescription('Bleed-style Anti-Raid mass-join & account-age protection (Admin+)')
+      .setDescription('Protect the server against mass joins and new accounts')
       .addSubcommand(s => s
         .setName('menu')
-        .setDescription('Open interactive Bleed-style Antiraid menu')
+        .setDescription('Configure antiraid protections and whitelist')
       )
       .addSubcommand(s => s
         .setName('status')
@@ -425,21 +436,21 @@ function buildSlashCommands(cfg = null) {
 
   const say = new SlashCommandBuilder()
     .setName('say')
-    .setDescription(`Make ${BOT_NAME} say a message (Staff+)`)
+    .setDescription(`Send a message as ${BOT_NAME} in a channel`)
     .addStringOption(o => o.setName('message').setDescription('Message content to send').setRequired(true).setMaxLength(2000))
     .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(...TEXT_CH))
     .addStringOption(o => o.setName('reply_to').setDescription('Optional message ID in target channel to reply to'))
-    .addBooleanOption(o => o.setName('allow_pings').setDescription('Allow user/role mentions (Admin+ only)'));
+    .addBooleanOption(o => o.setName('allow_pings').setDescription('Allow user or role mentions'));
 
   const template = new SlashCommandBuilder()
     .setName('template')
-    .setDescription('Upload embed/V2 JSON templates and post them to a set channel (Staff+)')
+    .setDescription('Create, edit, and post saved JSON message templates')
     .addSubcommand(s => s
       .setName('create')
       .setDescription('Create a template by uploading .json or pasting JSON code')
       .addStringOption(o => o.setName('name').setDescription('Template name (e.g. rules)').setRequired(true).setMaxLength(60))
       .addChannelOption(o => o.setName('channel').setDescription('Target channel where /template send will post it').addChannelTypes(...TEXT_CH))
-      .addAttachmentOption(o => o.setName('file').setDescription('Upload a .json embed / Components V2 file (omit to paste in modal)'))
+      .addAttachmentOption(o => o.setName('file').setDescription('Upload a .json template file'))
       .addStringOption(o => o.setName('code').setDescription('Optional inline JSON or text (omit to paste in modal)').setMaxLength(2000))
       .addBooleanOption(o => o.setName('post_now').setDescription('Immediately post in the target channel after saving'))
     )
@@ -465,7 +476,7 @@ function buildSlashCommands(cfg = null) {
       .addStringOption(o => o.setName('name').setDescription('Template name').setRequired(true).setAutocomplete(true))
       .addChannelOption(o => o.setName('channel').setDescription('Override channel (defaults to template channel or current)').addChannelTypes(...TEXT_CH))
       .addStringOption(o => o.setName('reply_to').setDescription('Optional message ID to reply to'))
-      .addBooleanOption(o => o.setName('allow_pings').setDescription('Allow user/role mentions (Admin+ only)'))
+      .addBooleanOption(o => o.setName('allow_pings').setDescription('Allow user or role mentions'))
     )
     .addSubcommand(s => s
       .setName('edit')
@@ -484,7 +495,7 @@ function buildSlashCommands(cfg = null) {
       .setDescription('Download the raw saved JSON of a template')
       .addStringOption(o => o.setName('name').setDescription('Template name').setRequired(true).setAutocomplete(true))
     )
-    .addSubcommand(s => s.setName('menu').setDescription('Open interactive Bleed-style Templates menu'))
+    .addSubcommand(s => s.setName('menu').setDescription('View and manage saved message templates'))
     .addSubcommand(s => s.setName('list').setDescription('List all saved templates'))
     .addSubcommand(s => s
       .setName('delete')
@@ -494,15 +505,15 @@ function buildSlashCommands(cfg = null) {
 
   const whois = new SlashCommandBuilder()
     .setName('whois')
-    .setDescription('Inspect member info, account/join age, roles & activity (Staff+)')
+    .setDescription('View member information, roles, join age, and activity')
     .addUserOption(o => o.setName('user').setDescription('User to inspect (defaults to you)'));
 
   const levelCmd = new SlashCommandBuilder()
     .setName('level')
-    .setDescription('Text & 5-minute voice leveling, leaderboard & settings')
+    .setDescription('View levels, leaderboards, and configure XP settings')
     .addSubcommand(s => s
       .setName('menu')
-      .setDescription('Open interactive Bleed-style Levels & Role Rewards menu (Admin+)')
+      .setDescription('Configure leveling, XP rates, and role rewards')
     )
     .addSubcommand(s => s
       .setName('view')
@@ -520,13 +531,13 @@ function buildSlashCommands(cfg = null) {
     )
     .addSubcommand(s => s
       .setName('channel')
-      .setDescription('Set or disable the level-up announcement channel (Admin+)')
+      .setDescription('Set or disable the level-up announcement channel')
       .addChannelOption(o => o.setName('channel').setDescription('Announcement channel').addChannelTypes(...TEXT_CH))
       .addBooleanOption(o => o.setName('disable').setDescription('Disable level-up announcements'))
     )
     .addSubcommand(s => s
       .setName('config')
-      .setDescription('Configure text & 5-minute voice leveling (Admin+)')
+      .setDescription('Configure text and voice leveling rates')
       .addBooleanOption(o => o.setName('enabled').setDescription('Enable or pause leveling'))
       .addBooleanOption(o => o.setName('voice_enabled').setDescription('Enable or pause 5-min VC leveling'))
       .addIntegerOption(o => o.setName('cooldown').setDescription('Seconds between counted messages (0-300, default 5)').setMinValue(0).setMaxValue(300))
@@ -542,7 +553,7 @@ function buildSlashCommands(cfg = null) {
     )
     .addSubcommand(s => s
       .setName('role')
-      .setDescription('Manage level milestone role rewards (Admin+)')
+      .setDescription('Manage level milestone role rewards')
       .addStringOption(o => o.setName('action').setDescription('Action').setRequired(true).addChoices(
         { name: 'Set / Add', value: 'set' },
         { name: 'Remove', value: 'remove' },
@@ -554,12 +565,12 @@ function buildSlashCommands(cfg = null) {
     )
     .addSubcommand(s => s
       .setName('reset')
-      .setDescription('Reset a member\'s level, text XP & voice XP back to 0 (Admin+)')
+      .setDescription('Reset a member\'s level, text XP, and voice XP')
       .addUserOption(o => o.setName('user').setDescription('Member whose level to reset').setRequired(true))
     )
     .addSubcommand(s => s
       .setName('ignore')
-      .setDescription('Ignore or unignore a member\'s level progression (Admin+)')
+      .setDescription('Ignore or unignore a member from earning XP')
       .addUserOption(o => o.setName('user').setDescription('Member to toggle (omit to view list)'))
       .addBooleanOption(o => o.setName('ignored').setDescription('Set True to ignore or False to unignore'))
       .addBooleanOption(o => o.setName('reset_level').setDescription('Also reset their level back to 0'))
@@ -567,12 +578,12 @@ function buildSlashCommands(cfg = null) {
 
   const messageScan = new SlashCommandBuilder()
     .setName('message-scan')
-    .setDescription('Scan readable server channels & threads to sync message counts & levels (Admin+)')
+    .setDescription('Scan server channels to sync message counts and levels')
     .addBooleanOption(o => o.setName('stop').setDescription('Stop a currently running message scan'));
 
   const ignore = new SlashCommandBuilder()
     .setName('ignore')
-    .setDescription('Ignore specific channels for leveling or message counting (Admin+)')
+    .setDescription('Ignore channels for leveling or message tracking')
     .addSubcommand(s => s
       .setName('set')
       .setDescription('Ignore or enable a channel for a category')
@@ -583,13 +594,13 @@ function buildSlashCommands(cfg = null) {
         { name: 'Enable', value: 'enable' },
       ))
     )
-    .addSubcommand(s => s.setName('menu').setDescription('Open interactive Bleed-style Channel Ignores menu'))
+    .addSubcommand(s => s.setName('menu').setDescription('Configure ignored channels'))
     .addSubcommand(s => s.setName('list').setDescription('List all ignored channels'));
 
   const accessCmd = new SlashCommandBuilder()
     .setName('access')
-    .setDescription('Grant or revoke role access to utility commands (Admin+)')
-    .addSubcommand(s => s.setName('menu').setDescription('Open interactive Command Access menu'))
+    .setDescription('Manage role permissions for commands')
+    .addSubcommand(s => s.setName('menu').setDescription('Configure role access overrides for commands'))
     .addSubcommand(s => s
       .setName('grant')
       .setDescription('Allow a role to use a command')
@@ -615,8 +626,8 @@ function buildSlashCommands(cfg = null) {
 
   const filterCmd = new SlashCommandBuilder()
     .setName('filter')
-    .setDescription('Bleed-style Auto-Filter, Scam Filters & Exemptions (Admin+)')
-    .addSubcommand(s => s.setName('menu').setDescription('Open interactive Bleed-style Auto-mod & Filters menu'))
+    .setDescription('Configure message filters, limits, and exemptions')
+    .addSubcommand(s => s.setName('menu').setDescription('Configure message filters and exemptions'))
     .addSubcommand(s => s.setName('status').setDescription('View active filter modules, auto-action config & exemptions'))
     .addSubcommand(s => s
       .setName('add')
@@ -704,8 +715,8 @@ function buildSlashCommands(cfg = null) {
 
   const fakePermCmd = new SlashCommandBuilder()
     .setName('fakeperm')
-    .setDescription('Manage Bleed-style bot-only Fake Permissions for roles/users (Owner only)')
-    .addSubcommand(s => s.setName('menu').setDescription('Open interactive Bleed-style Fake Permissions menu'))
+    .setDescription('Grant bot-only moderation permissions to roles or users')
+    .addSubcommand(s => s.setName('menu').setDescription('Manage fake permissions for roles and users'))
     .addSubcommand(s => s
       .setName('add')
       .setDescription('Grant one or more fake permissions to a role or user')
@@ -739,32 +750,32 @@ function buildSlashCommands(cfg = null) {
 
   const ticketCmd = new SlashCommandBuilder()
     .setName('ticket')
-    .setDescription('Zuko Ticket System & Dedicated Web Customizer')
+    .setDescription('Manage tickets, panels, and support channels')
     .addSubcommand(s => s
       .setName('dashboard')
-      .setDescription('Get your authenticated link to the Zuko Ticket Web Customizer (Admin+)')
+      .setDescription('Open your authenticated web dashboard link')
       .addBooleanOption(o => o.setName('regenerate').setDescription('Invalidate old dashboard links & issue a fresh token'))
     )
     .addSubcommand(s => s
       .setName('set-url')
-      .setDescription('Set your Bot-Hosting public domain URL for the dashboard & transcripts (Admin+)')
+      .setDescription('Set the public domain URL for dashboard and transcripts')
       .addStringOption(o => o.setName('url').setDescription('Public HTTPS URL (e.g. https://your-bot.apps.bot-hosting.cloud)'))
       .addBooleanOption(o => o.setName('clear').setDescription('Clear the saved public URL'))
     )
     .addSubcommand(s => s
       .setName('quicksetup')
-      .setDescription('Create a default Tickets category & Support panel and post it here (Admin+)')
+      .setDescription('Create a default ticket category and support panel here')
     )
     .addSubcommand(s => s
       .setName('open')
       .setDescription('Open a new ticket from a configured panel')
       .addStringOption(o => o.setName('panel').setDescription('Ticket panel').setAutocomplete(true))
     )
-    .addSubcommand(s => s.setName('claim').setDescription('Claim the current ticket (Support Staff)'))
-    .addSubcommand(s => s.setName('unclaim').setDescription('Unclaim the current ticket (Support Staff)'))
+    .addSubcommand(s => s.setName('claim').setDescription('Claim the current ticket'))
+    .addSubcommand(s => s.setName('unclaim').setDescription('Unclaim the current ticket'))
     .addSubcommand(s => s
       .setName('close')
-      .setDescription('Close this ticket & generate transcript')
+      .setDescription('Close this ticket and generate a transcript')
       .addStringOption(o => o.setName('reason').setDescription('Reason for closing'))
     )
     .addSubcommand(s => s
@@ -773,8 +784,8 @@ function buildSlashCommands(cfg = null) {
       .addStringOption(o => o.setName('reason').setDescription('Reason for close request'))
       .addIntegerOption(o => o.setName('auto_hours').setDescription('Auto-close after N hours if unanswered').setMinValue(1).setMaxValue(168))
     )
-    .addSubcommand(s => s.setName('reopen').setDescription('Reopen a closed ticket (Support Staff)'))
-    .addSubcommand(s => s.setName('delete').setDescription('Delete this ticket channel/thread (Support Staff)'))
+    .addSubcommand(s => s.setName('reopen').setDescription('Reopen a closed ticket'))
+    .addSubcommand(s => s.setName('delete').setDescription('Delete this ticket channel or thread'))
     .addSubcommand(s => s
       .setName('add')
       .setDescription('Add a user or role to this ticket')
@@ -838,7 +849,7 @@ function buildSlashCommands(cfg = null) {
 
   const dashboardCmd = new SlashCommandBuilder()
     .setName('dashboard')
-    .setDescription('Open the All-in-One Zuko Web Dashboard to customize every bot feature (Admin+)')
+    .setDescription('Open the web dashboard to configure server settings')
     .addStringOption(o => o.setName('section').setDescription('Jump directly to a dashboard section').addChoices(
       { name: 'Overview', value: 'overview' },
       { name: 'Tickets & Transcripts', value: 'tickets' },
@@ -866,8 +877,8 @@ function buildSlashCommands(cfg = null) {
 
   const customizeCmd = new SlashCommandBuilder()
     .setName('customize')
-    .setDescription('Customize Zuko per-server avatar, banner, bio & Nitro display name styles (Bleed-style)')
-    .addSubcommand(s => s.setName('menu').setDescription('Open interactive Bleed-style Bot Customization menu'))
+    .setDescription('Customize the bot avatar, banner, bio, and display name style')
+    .addSubcommand(s => s.setName('menu').setDescription('Open bot customization menu'))
     .addSubcommand(s => s
       .setName('avatar')
       .setDescription('Set Zuko server avatar (PNG, JPG, WEBP, or animated GIF)')
@@ -897,7 +908,7 @@ function buildSlashCommands(cfg = null) {
     )
     .addSubcommand(s => s
       .setName('namestyle')
-      .setDescription('Open Bleed-style Discord Display Name Style studio (12 fonts, 7 effects, colors)')
+      .setDescription('Customize the bot display name font, effect, and colors')
       .addStringOption(o => o.setName('font').setDescription('Discord Font (gg sans, Tempo, Sakura, Headbang, etc.)').addChoices(...discordFontChoices))
       .addStringOption(o => o.setName('effect').setDescription('Discord Effect (Solid, Gradient, Neon, Toon, Pop, Gummy, Prism)').addChoices(...discordEffectChoices))
       .addStringOption(o => o.setName('colors').setDescription('Comma-separated hex colors (1 for Solid/Neon/etc, 2 for Gradient, up to 5 for Prism)'))
@@ -907,29 +918,29 @@ function buildSlashCommands(cfg = null) {
     .addSubcommand(s => s.setName('reset').setDescription('Reset all per-server Zuko profile customizations (avatar, banner, bio, name, style)'))
     .addSubcommandGroup(g => g
       .setName('global')
-      .setDescription('Bot Owner ONLY: update Zuko global profile across all servers')
+      .setDescription('Configure the global bot profile across all servers')
       .addSubcommand(s => s
         .setName('avatar')
-        .setDescription('Set global bot avatar (Bot Owner only)')
+        .setDescription('Set the global bot avatar')
         .addAttachmentOption(o => o.setName('image').setDescription('Upload avatar image/GIF'))
         .addStringOption(o => o.setName('url').setDescription('Direct image/GIF URL'))
         .addBooleanOption(o => o.setName('reset').setDescription('Clear global avatar'))
       )
       .addSubcommand(s => s
         .setName('banner')
-        .setDescription('Set global bot banner (Bot Owner only)')
+        .setDescription('Set the global bot banner')
         .addAttachmentOption(o => o.setName('image').setDescription('Upload banner image/GIF'))
         .addStringOption(o => o.setName('url').setDescription('Direct image/GIF URL'))
         .addBooleanOption(o => o.setName('reset').setDescription('Clear global banner'))
       )
       .addSubcommand(s => s
         .setName('username')
-        .setDescription('Set global bot username (Bot Owner only)')
+        .setDescription('Set the global bot username')
         .addStringOption(o => o.setName('name').setDescription('New global username (2–32 chars)').setRequired(true).setMinLength(2).setMaxLength(32))
       )
       .addSubcommand(s => s
         .setName('namestyle')
-        .setDescription('Set global Discord Nitro display name style (Bot Owner only)')
+        .setDescription('Set the global Nitro display name style')
         .addStringOption(o => o.setName('font').setDescription('Discord Font').addChoices(...discordFontChoices))
         .addStringOption(o => o.setName('effect').setDescription('Discord Effect').addChoices(...discordEffectChoices))
         .addStringOption(o => o.setName('colors').setDescription('Comma-separated hex colors'))
@@ -939,13 +950,13 @@ function buildSlashCommands(cfg = null) {
 
   const logsCmd = new SlashCommandBuilder()
     .setName('logs')
-    .setDescription('Open interactive Bleed-style Server Logs menu')
-    .addSubcommand(s => s.setName('menu').setDescription('Open interactive Server Logs configuration menu'));
+    .setDescription('Configure server event logs')
+    .addSubcommand(s => s.setName('menu').setDescription('Configure log groups, channels, and exemptions'));
 
   const roleCmd = new SlashCommandBuilder()
     .setName('role')
-    .setDescription('Customize a role icon, unicode/custom emoji & color (Bleed-style)')
-    .addRoleOption(o => o.setName('role').setDescription('Role to customize (optional)'));
+    .setDescription('Customize a role icon, emoji, or color')
+    .addRoleOption(o => o.setName('role').setDescription('Role to customize'));
 
   const list = [
     help, dashboardCmd, customizeCmd, setup, logsCmd, roleCmd, ticketCmd, newTicketCmd, filterCmd, fakePermCmd, say, template, whois,
@@ -993,7 +1004,7 @@ async function handleSetupSlash(interaction) {
     return interaction.reply({
       ...buildServerSettingsMenu(interaction.guild, interaction.user.id, cfg),
       allowedMentions: { parse: [] },
-    }).catch(() => {});
+    }).catch(err => logError('MENU', '/conf menu reply failed', err));
   }
 
   if (!group && sub === 'view') {
@@ -1024,7 +1035,7 @@ async function handleSetupSlash(interaction) {
       return interaction.reply({
         ...buildAntinukeMenu(interaction.guild, interaction.user.id, cfg),
         allowedMentions: { parse: [] },
-      }).catch(() => {});
+      }).catch(err => logError('MENU', '/conf antinuke menu reply failed', err));
     }
 
     if (sub === 'config') {
@@ -1040,7 +1051,7 @@ async function handleSetupSlash(interaction) {
         return interaction.reply({
           ...buildAntinukeMenu(interaction.guild, interaction.user.id, cfg),
           allowedMentions: { parse: [] },
-        }).catch(() => {});
+        }).catch(err => logError('MENU', '/conf antinuke config menu reply failed', err));
       }
 
       if (enabled !== null) DB.setConfigField(gid, 'antinuke_enabled', enabled);
@@ -1106,7 +1117,7 @@ async function handleSetupSlash(interaction) {
       return interaction.reply({
         ...buildWelcomeMenu(interaction.guild, interaction.user.id, cfg),
         allowedMentions: { parse: [] },
-      }).catch(() => {});
+      }).catch(err => logError('MENU', '/conf welcome menu reply failed', err));
     }
 
     if (sub === 'toggle') {
@@ -1279,7 +1290,7 @@ async function handleSetupSlash(interaction) {
       return interaction.reply({
         ...buildPaginatedListMenu(interaction.guild, interaction.user.id, cfg, 'joinroles', 0),
         allowedMentions: { parse: [] },
-      }).catch(() => {});
+      }).catch(err => logError('MENU', '/conf joinrole menu reply failed', err));
     }
 
     if (sub === 'clear') {
@@ -1350,7 +1361,7 @@ async function handleSetupSlash(interaction) {
       return interaction.reply({
         ...buildPaginatedListMenu(interaction.guild, interaction.user.id, cfg, 'staff', 0),
         allowedMentions: { parse: [] },
-      }).catch(() => {});
+      }).catch(err => logError('MENU', '/conf staff-role menu reply failed', err));
     }
     if (clear) {
       DB.setConfigField(gid, 'staff_role_id', undefined);
@@ -1457,7 +1468,7 @@ async function handleSetupSlash(interaction) {
         return replyV2(interaction, v2Notice(`${cross}   only the **bot owner** can sync global Developer Portal emojis.`), { ephemeral: true });
       }
       await interaction.deferReply({ ephemeral: true });
-      const res = await syncApplicationEmojis(interaction.client);
+      const res = await syncApplicationEmojis(interaction.client, { forceRefresh: true });
       return replyV2(interaction, v2Notice(
         `${getEmoji(DB.getConfig(gid), 'check')}   synced **${res.bound}/${res.total}** portal emojis from Discord Developer Portal.`
       ), { ephemeral: true });
@@ -1645,17 +1656,7 @@ async function handleSlashInteraction(client, interaction) {
       return interaction.reply({
         ...buildBotCustomizeMenu(interaction.guild, interaction.user.id, cfg),
         allowedMentions: { parse: [] },
-      }).catch(() => {});
-    }
-
-    if (sub === 'menu') {
-      if (!isOwnerOrAdmin(interaction.member)) {
-        return replyV2(interaction, v2Notice(`${cross}   only admins or the server owner can configure leveling.`), { ephemeral: true });
-      }
-      return interaction.reply({
-        ...buildLevelsMenu(interaction.guild, interaction.user.id, cfg),
-        allowedMentions: { parse: [] },
-      }).catch(() => {});
+      }).catch(err => logError('MENU', '/customize menu reply failed', err));
     }
     if (sub === 'view') {
       return replyV2(interaction, buildCustomizeViewPanel(interaction.guild, cfg, interaction.user.id), { allowedMentions: { parse: [] } });
@@ -1765,7 +1766,7 @@ async function handleSlashInteraction(client, interaction) {
     const url = signDashboardUrl(gid, sec, interaction.user.id);
     const linkBtn = new ButtonBuilder().setLabel('Open Zuko Web Dashboard').setStyle(ButtonStyle.Link).setURL(url);
     return replyV2(interaction, v2ModPanel({
-      title: `${getEmoji(cfg, 'sparkle')}   **zuko all-in-one web dashboard**`,
+      title: `${getEmoji(cfg, 'sparkle')}   **web dashboard**`,
       subtitle: 'tickets · moderation · anti-nuke · anti-raid · filters · welcome · leveling · theme',
       body: isOAuthConfigured()
         ? `${getEmoji(cfg, 'key')}   **dashboard link** *(sign in with your Discord account to authorize)*\n▸ ${url}`
@@ -1794,7 +1795,7 @@ async function handleSlashInteraction(client, interaction) {
     return interaction.reply({
       ...buildServerLogsMenu(interaction.guild, interaction.user.id, cfg),
       allowedMentions: { parse: [] },
-    }).catch(() => {});
+    }).catch(err => logError('MENU', '/logs menu reply failed', err));
   }
 
   if (cmd === 'role') {
@@ -1806,7 +1807,7 @@ async function handleSlashInteraction(client, interaction) {
     return interaction.reply({
       ...buildRoleStyleMenu(interaction.guild, interaction.user.id, cfg, roleId),
       allowedMentions: { parse: [] },
-    }).catch(() => {});
+    }).catch(err => logError('MENU', '/role menu reply failed', err));
   }
 
   if (cmd === 'fakeperm') return handleFakePermSlash(client, interaction);
@@ -1847,7 +1848,7 @@ async function handleSlashInteraction(client, interaction) {
       return interaction.reply({
         ...buildTemplatesMenu(interaction.guild, interaction.user.id, cfg, 0),
         allowedMentions: { parse: [] },
-      }).catch(() => {});
+      }).catch(err => logError('MENU', '/template menu reply failed', err));
     }
     return handleTemplateSlash(interaction);
   }
@@ -1866,20 +1867,13 @@ async function handleSlashInteraction(client, interaction) {
     }
     const sub = interaction.options.getSubcommand(true);
     if (sub === 'menu') {
-      return interaction.reply({
-        ...buildBotCustomizeMenu(interaction.guild, interaction.user.id, cfg),
-        allowedMentions: { parse: [] },
-      }).catch(() => {});
-    }
-
-    if (sub === 'menu') {
       if (!isOwnerOrAdmin(interaction.member)) {
         return replyV2(interaction, v2Notice(`${cross}   only admins or the server owner can configure leveling.`), { ephemeral: true });
       }
       return interaction.reply({
         ...buildLevelsMenu(interaction.guild, interaction.user.id, cfg),
         allowedMentions: { parse: [] },
-      }).catch(() => {});
+      }).catch(err => logError('MENU', '/level menu reply failed', err));
     }
     if (sub === 'view') {
       const targetUser = interaction.options.getUser('user') || interaction.user;
@@ -1963,7 +1957,7 @@ async function handleSlashInteraction(client, interaction) {
         return interaction.reply({
           ...buildLevelsMenu(interaction.guild, interaction.user.id, cfg),
           allowedMentions: { parse: [] },
-        }).catch(() => {});
+        }).catch(err => logError('MENU', '/level config menu reply failed', err));
       }
       const notes = [];
 
@@ -2085,7 +2079,7 @@ async function handleSlashInteraction(client, interaction) {
       return interaction.reply({
         ...buildIgnoresMenu(interaction.guild, interaction.user.id, cfg),
         allowedMentions: { parse: [] },
-      }).catch(() => {});
+      }).catch(err => logError('MENU', '/ignore menu reply failed', err));
     }
     const category = interaction.options.getString('category', true);
     const channel  = interaction.options.getChannel('channel', true);
@@ -2108,7 +2102,7 @@ async function handleSlashInteraction(client, interaction) {
       return interaction.reply({
         ...buildCommandAccessMenu(interaction.guild, interaction.user.id, cfg),
         allowedMentions: { parse: [] },
-      }).catch(() => {});
+      }).catch(err => logError('MENU', '/access menu reply failed', err));
     }
     if (sub === 'list') {
       const filterCmd = interaction.options.getString('command')?.trim().toLowerCase();
@@ -2125,12 +2119,6 @@ async function handleSlashInteraction(client, interaction) {
         body,
         accentColor: getEmbedColor(cfg),
       }), { ephemeral: true, allowedMentions: { parse: [] } });
-    }
-    if (sub === 'menu' || sub === 'list') {
-      return interaction.reply({
-        ...buildPaginatedListMenu(interaction.guild, interaction.user.id, cfg, 'joinroles', 0),
-        allowedMentions: { parse: [] },
-      }).catch(() => {});
     }
 
     if (sub === 'clear') {

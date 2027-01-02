@@ -45,7 +45,7 @@ function parseEmojiObject(raw) {
   const s = String(raw).trim();
   const m = s.match(/^<(a)?:(\w+):(\d{17,20})>$/);
   if (m) return { id: m[3], name: m[2], animated: !!m[1] };
-  return s;
+  return /\p{Extended_Pictographic}/u.test(s) ? s : null;
 }
 
 function getButtonEmoji(cfg, slot, fallbackUnicode = null) {

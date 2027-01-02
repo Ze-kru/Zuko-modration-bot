@@ -71,7 +71,7 @@ function makeBackButton(customId, label = 'Back') {
 
 function makeArrowButton(cfg, customId, isNext, disabled) {
   const btn = new ButtonBuilder()
-    .setCustomId(customId)
+    .setCustomId(`${customId}:${isNext ? 'n' : 'p'}`)
     .setStyle(ButtonStyle.Secondary)
     .setDisabled(disabled);
   const em = getButtonEmoji(cfg, isNext ? 'nextArrow' : 'prevArrow');
@@ -137,7 +137,7 @@ function buildServerSettingsMenu(guild, userId, cfg = null, catOverride = null) 
         `${muteCount ? onIc : offIc} **Mute & Jail Roles:** ${muteCount} of 4`,
         `-# Text: ${cfg.mod_mute_role_id ? `<@&${cfg.mod_mute_role_id}>` : 'None'} · Jail: ${cfg.mod_jail_role_id ? `<@&${cfg.mod_jail_role_id}>` : 'None'}`,
       ], editBtn('jail_menu')),
-      v2Section([`${appealCh ? onIc : offIc} **Appeals:** ${appealCh ? `<#${appealCh}>` : 'Off'}`], editBtn('jail_menu')),
+      v2Section([`${appealCh ? onIc : offIc} **Appeals:** ${appealCh ? `<#${appealCh}>` : 'Off'}`], editBtn('appeals')),
       v2Section([`${actionsEnabled ? onIc : offIc} **Staff Actions:** ${actionsEnabled} of ${STAFF_ACTION_ORDER.length}`], viewBtn('staff_actions')),
       v2Section([`${warnRules ? onIc : offIc} **Warn Escalations:** ${warnRules} rule(s)`], viewBtn('warn_rules'))
     );

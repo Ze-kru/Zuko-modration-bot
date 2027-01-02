@@ -4,6 +4,7 @@ const {
   SlashCommandBuilder, ChannelType, PermissionFlagsBits: P,
 } = require('discord.js');
 const DB = require('../../db');
+const { logError } = require('../logger');
 const { parseDuration, fmtDuration, getEmoji, getEmbedColor, isOwner, isOwnerOrAdmin, isDiscordAdminOrOwner } = require('../utils');
 const { v2ModPanel, v2Notice, replyV2 } = require('../v2');
 const { sendConfigView } = require('../configView');
@@ -105,7 +106,7 @@ function attachModAndLogSetupGroups(setupBuilder) {
       )
       .addSubcommand(s => s
         .setName('menu')
-        .setDescription('Open interactive Bleed-style Jail, Mutes & Appeals menu')
+        .setDescription('Configure jail, mute roles, and appeals')
       )
       .addSubcommand(s => s
         .setName('jail-role')
@@ -270,7 +271,7 @@ async function handleSetupModAndLogsSlash(interaction, group, sub) {
       return interaction.reply({
         ...buildPaginatedListMenu(interaction.guild, interaction.user.id, cfg, 'admins', 0),
         allowedMentions: { parse: [] },
-      }).catch(() => {});
+      }).catch(err => logError('MENU', '/conf admin menu reply failed', err));
     }
     if (sub === 'clear') {
       DB.setConfigField(gid, 'setup_admin_role_ids', []);
@@ -303,13 +304,13 @@ async function handleSetupModAndLogsSlash(interaction, group, sub) {
       return interaction.reply({
         ...buildJailConfigMenu(interaction.guild, interaction.user.id, cfg),
         allowedMentions: { parse: [] },
-      }).catch(() => {});
+      }).catch(err => logError('MENU', '/conf mod menu reply failed', err));
     }
     if (sub === 'view') {
       return interaction.reply({
         ...buildServerSettingsMenu(interaction.guild, interaction.user.id, cfg, 'moderation'),
         allowedMentions: { parse: [] },
-      }).catch(() => {});
+      }).catch(err => logError('MENU', '/conf mod view reply failed', err));
     }
     if (sub === 'jail-channel') {
       const clear = interaction.options.getBoolean('clear');
@@ -322,7 +323,7 @@ async function handleSetupModAndLogsSlash(interaction, group, sub) {
         return interaction.reply({
           ...buildJailConfigMenu(interaction.guild, interaction.user.id, cfg),
           allowedMentions: { parse: [] },
-        }).catch(() => {});
+        }).catch(err => logError('MENU', '/conf mod jail-channel menu reply failed', err));
       }
       DB.setConfigField(gid, 'mod_jail_channel_id', ch.id);
       return replyV2(interaction, v2Notice(`${check}   jail channel set to <#${ch.id}>.`));
@@ -338,7 +339,7 @@ async function handleSetupModAndLogsSlash(interaction, group, sub) {
         return interaction.reply({
           ...buildWarnRulesMenu(interaction.guild, interaction.user.id, cfg, 0),
           allowedMentions: { parse: [] },
-        }).catch(() => {});
+        }).catch(err => logError('MENU', '/conf mod warn-action list reply failed', err));
       }
       if (action === 'clear') {
         DB.setConfigField(gid, 'mod_warn_thresholds', []);
@@ -388,7 +389,7 @@ async function handleSetupModAndLogsSlash(interaction, group, sub) {
         return interaction.reply({
           ...buildPaginatedListMenu(interaction.guild, interaction.user.id, cfg, 'immune', 0),
           allowedMentions: { parse: [] },
-        }).catch(() => {});
+        }).catch(err => logError('MENU', '/conf mod immune-role list reply failed', err));
       }
       if (action === 'clear') {
         DB.setConfigField(gid, 'mod_immune_role_ids', []);
@@ -433,19 +434,19 @@ async function handleSetupModAndLogsSlash(interaction, group, sub) {
         return interaction.reply({
           ...buildPaginatedListMenu(interaction.guild, interaction.user.id, cfg, 'staff', 0),
           allowedMentions: { parse: [] },
-        }).catch(() => {});
+        }).catch(err => logError('MENU', '/conf mod staff-role menu reply failed', err));
       }
       if (sub === 'admin-role') {
         return interaction.reply({
           ...buildPaginatedListMenu(interaction.guild, interaction.user.id, cfg, 'admins', 0),
           allowedMentions: { parse: [] },
-        }).catch(() => {});
+        }).catch(err => logError('MENU', '/conf mod admin-role menu reply failed', err));
       }
       if (['mute-role', 'jail-role', 'imute-role', 'rmute-role'].includes(sub)) {
         return interaction.reply({
           ...buildJailConfigMenu(interaction.guild, interaction.user.id, cfg),
           allowedMentions: { parse: [] },
-        }).catch(() => {});
+        }).catch(err => logError('MENU', '/conf mod role menu reply failed', err));
       }
       return replyV2(interaction, v2Notice(`${cross}   pick a \`role\` or set \`clear: True\`.`), { ephemeral: true });
     }
@@ -472,7 +473,7 @@ async function handleSetupModAndLogsSlash(interaction, group, sub) {
         return interaction.reply({
           ...buildLogExemptionsPanel(interaction.guild, interaction.user.id, cfg),
           allowedMentions: { parse: [] },
-        }).catch(() => {});
+        }).catch(err => logError('MENU', '/conf logs ignore list reply failed', err));
       }
       if (action === 'clear') {
         DB.setConfigField(gid, field, []);
@@ -782,7 +783,7 @@ function buildModSlashCommands() {
 
   const strip = new SlashCommandBuilder()
     .setName('strip')
-    .setDescription('Strip all dangerous/staff roles from a member (Admin+)')
+    .setDescription('Remove all dangerous or staff roles from a member')
     .addUserOption(o => o.setName('user').setDescription('Member to strip').setRequired(true))
     .addStringOption(o => o.setName('reason').setDescription('Reason for stripping roles'));
 

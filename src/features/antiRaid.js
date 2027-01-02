@@ -2,7 +2,7 @@
 
 const { PermissionFlagsBits: P, ChannelType } = require('discord.js');
 const DB = require('../../db');
-const { logInfo, logWarn } = require('../logger');
+const { logInfo, logWarn, logError } = require('../logger');
 const { fmtDuration, getEmoji, getEmbedColor, isOwner, parseDuration } = require('../utils');
 const { v2ModPanel, v2Notice, replyV2, sendV2 } = require('../v2');
 const { logActionCase } = require('./logging');
@@ -366,7 +366,7 @@ function buildAntiRaidStatusPanel(guild, cfg = null) {
 
   return v2ModPanel({
     title: `${shield}   **anti-raid configuration**`,
-    subtitle: 'bleed-style mass-join & new-account protection',
+    subtitle: 'mass-join & new-account protection',
     body: lines.join('\n'),
     footer: 'use /conf antiraid config, state, or whitelist to adjust',
     accentColor: getEmbedColor(cfg),
@@ -382,7 +382,7 @@ async function handleAntiRaidSlash(interaction) {
 
   if (sub === 'status' || sub === 'menu') {
     const { buildAntiraidMenu } = require('./bleedSubMenus');
-    return interaction.reply({ ...buildAntiraidMenu(guild, interaction.user.id, cfg), allowedMentions: { parse: [] } }).catch(() => {});
+    return interaction.reply({ ...buildAntiraidMenu(guild, interaction.user.id, cfg), allowedMentions: { parse: [] } }).catch(err => logError('MENU', '/conf antiraid menu reply failed', err));
   }
 
   if (sub === 'state') {
@@ -427,7 +427,7 @@ async function handleAntiRaidSlash(interaction) {
 
     if (enabled === null && threshold === null && windowSec === null && !punishment && !raidDurationRaw && minAgeDays === null && !ageAction && noAvatar === null && dmOwner === null && !logChannel) {
       const { buildAntiraidMenu } = require('./bleedSubMenus');
-      return interaction.reply({ ...buildAntiraidMenu(guild, interaction.user.id, cfg), allowedMentions: { parse: [] } }).catch(() => {});
+      return interaction.reply({ ...buildAntiraidMenu(guild, interaction.user.id, cfg), allowedMentions: { parse: [] } }).catch(err => logError('MENU', '/conf antiraid menu reply failed', err));
     }
 
     if (enabled !== null) cfg = DB.setConfigField(guild.id, 'antiraid_enabled', enabled);

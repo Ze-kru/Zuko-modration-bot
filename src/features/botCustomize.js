@@ -762,7 +762,7 @@ function buildNameStyleStudioMessage(guild, userId, cfg) {
     .setStyle(ButtonStyle.Secondary);
 
   const btnRow = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId(`zcust:modal:${userId}`).setLabel('Edit Colors').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId(`zcust:colorsmodal:${userId}`).setLabel('Edit Colors').setStyle(ButtonStyle.Primary),
     new ButtonBuilder().setCustomId(`zcust:apply:${userId}`).setLabel('Apply').setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId(`zcust:reset:${userId}`).setLabel('Reset').setStyle(ButtonStyle.Danger),
   );
@@ -1057,7 +1057,7 @@ async function handleCustomizeInteraction(interaction) {
       }).catch(() => {});
       return true;
     }
-    if (action === 'modal') {
+    if (action === 'modal' || action === 'colorsmodal') {
       await interaction.showModal(buildNameStyleModal(draft));
       return true;
     }
