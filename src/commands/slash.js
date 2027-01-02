@@ -71,13 +71,39 @@ const IGNORE_CHOICES = Object.entries(IGNORE_CATEGORIES).map(([value, meta]) => 
 }));
 
 async function syncApplicationEmojis(client) {
-  if (!client?.user?.id) return { bound: 0, total: 0 };
+  const appId = client?.application?.id || client?.user?.id;
+  if (!appId || !client?.rest) return { bound: 0, total: 0 };
+  const fs = require('fs');
+  const path = require('path');
   try {
-    const res = await client.rest.get(`/applications/${client.user.id}/emojis`);
-    const items = Array.isArray(res?.items) ? res.items : (Array.isArray(res) ? res : []);
+    const res = await client.rest.get(`/applications/${appId}/emojis`);
+    const items = Array.isArray(res?.items) ? [...res.items] : (Array.isArray(res) ? [...res] : []);
+    const existing = new Set(items.map(e => String(e?.name || '').toLowerCase()));
+
+    // Auto-upload bundled Bleed UI PNG icons if missing from Developer Portal
+    const emojiDir = path.join(__dirname, '..', 'assets', 'emojis');
+    if (fs.existsSync(emojiDir)) {
+      const files = fs.readdirSync(emojiDir).filter(f => /\.(png|gif)$/i.test(f));
+      for (const file of files) {
+        const ename = file.replace(/\.(png|gif)$/i, '').toLowerCase();
+        if (existing.has(ename)) continue;
+        try {
+          const buf = fs.readFileSync(path.join(emojiDir, file));
+          const ext = file.toLowerCase().endsWith('.gif') ? 'gif' : 'png';
+          const created = await client.rest.post(`/applications/${appId}/emojis`, {
+            body: { name: ename, image: `data:image/${ext};base64,${buf.toString('base64')}` },
+          });
+          if (created?.id) {
+            items.push(created);
+            existing.add(ename);
+          }
+        } catch (_) {}
+      }
+    }
+
     return applyPortalEmojis(items);
   } catch (err) {
-    console.warn('[Emojis] Could not fetch application emojis:', err.message);
+    console.warn('[Emojis] Could not fetch/sync application emojis:', err.message);
     return { bound: 0, total: Object.keys(EMOJIS).length };
   }
 }

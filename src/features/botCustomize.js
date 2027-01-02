@@ -793,7 +793,7 @@ function buildBotCustomizeMenu(guild, userId, cfg) {
   const settingsIc = getEmoji(cfg, 'settingsIcon');
   const onIc = getEmoji(cfg, 'toggleOn');
   const offIc = getEmoji(cfg, 'toggleOff');
-  const editEm = getButtonEmoji(cfg, 'editIcon', '✏️');
+  const editEm = getButtonEmoji(cfg, 'editIcon');
   const stored = getStoredBotProfile(cfg);
   const me = guild.members?.me;
   const displayName = me?.displayName || stored.nick || guild.client?.user?.username || BOT_NAME;
@@ -809,15 +809,14 @@ function buildBotCustomizeMenu(guild, userId, cfg) {
   };
 
   const inner = [
-    v2Text(`${settingsIc}   **Bot Customization**`),
-    v2Text(`-# ${guild.name} · per-server profile & Nitro display name styles`),
+    v2Text(`${settingsIc} **Bot Customization**\n-# ${guild.name}`),
     v2Separator(true, 1),
-    v2Section([`**Server Avatar:** ${hasGuildAv ? `${onIc} Custom` : `${offIc} Default`}`], mkEdit('avatar')),
-    v2Section([`**Server Banner:** ${hasGuildBan ? `${onIc} Custom` : `${offIc} Default`}`], mkEdit('banner')),
-    v2Section([`**Server Bio:** ${stored.bio ? `${onIc} Set` : `${offIc} Off`}`, ...(stored.bio ? [`-# ${stored.bio.slice(0, 80)}`] : [])], mkEdit('bio')),
-    v2Section([`**Display Name:** \`${displayName}\``], mkEdit('name')),
+    v2Section([`${hasGuildAv ? onIc : offIc} **Server Avatar:** ${hasGuildAv ? 'Custom' : 'Default'}`], mkEdit('avatar')),
+    v2Section([`${hasGuildBan ? onIc : offIc} **Server Banner:** ${hasGuildBan ? 'Custom' : 'Default'}`], mkEdit('banner')),
+    v2Section([`${stored.bio ? onIc : offIc} **Server Bio:** ${stored.bio ? 'Set' : 'Off'}`], mkEdit('bio')),
+    v2Section([`**Display Name:** ${displayName}`], mkEdit('name')),
     v2Section([
-      `**Display Name Style:** ${ns ? `${onIc} ${DISCORD_FONTS[ns.font]?.label || ns.font} · ${DISCORD_EFFECTS[ns.effect]?.label || ns.effect}` : `${offIc} Default`}`,
+      `${ns ? onIc : offIc} **Display Name Style:** ${ns ? `${DISCORD_FONTS[ns.font]?.label || ns.font} · ${DISCORD_EFFECTS[ns.effect]?.label || ns.effect}` : 'Default'}`,
     ], new ButtonBuilder().setCustomId(`zcust:openstudio:${userId}`).setLabel('Customize').setStyle(ButtonStyle.Secondary).toJSON()),
     v2Separator(true, 1),
     new ActionRowBuilder().addComponents(
